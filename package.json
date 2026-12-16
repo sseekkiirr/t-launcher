@@ -6,7 +6,8 @@
     "start": "electron .",
     "build": "vite build --base=./",
     "dev": "npm run build && npm start",
-    "test": "npm run build && node test-storage.cjs && node run-smoke.cjs"
+    "test": "npm run build && node test-storage.cjs && node run-smoke.cjs",
+    "mac": "npm run build && node packaging/mac.cjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
