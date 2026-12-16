@@ -280,10 +280,12 @@ footer {
   background: #191b22;
   padding-right: 10px;
 }
+.terminalCollapse,
 .terminalExpand {
   flex: none;
   padding: 7px;
 }
+.terminalCollapse[aria-pressed="true"],
 .terminalExpand[aria-pressed="true"] {
   color: #b69aff;
 }

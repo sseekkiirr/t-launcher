@@ -73,7 +73,7 @@ fi
 exec /bin/sh -c "$2"
 `,
       );
-      const check = async (result) =>
+      const check = async (result, expected = "dev project's folder") =>
         wc.executeJavaScript(`(async()=>{
         const tick=()=>new Promise(r=>setTimeout(r,80))
         const find=s=>document.querySelector("main:not([hidden]) "+s)
@@ -81,8 +81,8 @@ exec /bin/sh -c "$2"
         for(let i=0;i<60;i++){
           await tick()
           if(find(".sshState.${result}")){
-            await tick()
-            return find(".screen:not([hidden]) .xterm-rows").innerText
+            const output=find(".screen:not([hidden]) .xterm-rows")?.innerText
+            if(output?.includes(${JSON.stringify(expected)})) return output
           }
         }
         throw Error(find("footer").innerText+" "+find("header").innerText)
@@ -99,9 +99,12 @@ exec /bin/sh -c "$2"
       );
       await new Promise((r) => setTimeout(r, 200));
       fs.renameSync(folder, tmp + "/moved");
-      assert.match(await check("failed"), /рабочая папка недоступна/);
+      assert.match(
+        await check("failed", "рабочая папка недоступна"),
+        /рабочая папка недоступна/,
+      );
       fs.writeFileSync(tmp + "/timeout", "");
-      const timeout = await check("failed");
+      const timeout = await check("failed", "VPN");
       assert.ok(
         timeout.includes("VPN") && timeout.includes("Operation timed out"),
         timeout,

@@ -41,6 +41,13 @@ app.on("browser-window-created", (_, win) => {
    const height=footer.clientHeight
    const terminal=()=>footer.querySelector('.screen:not([hidden]) .xterm')
    const original=terminal()
+   const area=panels()[0].clientHeight
+   click('.terminalCollapse')
+   await new Promise(r=>setTimeout(r,100))
+   if(!visible(kind)||panels()[0].clientHeight<=area||terminal()||footer.clientHeight!==footer.querySelector('.terminalBar').offsetHeight||footer.querySelector('.handle').getClientRects().length)throw Error("Terminal collapse "+kind)
+   click(kind==='section'?'.tabs .on':'.terminalCollapse')
+   await new Promise(r=>setTimeout(r,100))
+   if(footer.clientHeight!==height||terminal()!==original||!visible(kind))throw Error("Terminal reopen "+kind)
    click('.terminalExpand')
    await new Promise(r=>setTimeout(r,100))
    if(panels().length||document.querySelector('.workspaceBar').getClientRects().length||footer.querySelector('.handle').getClientRects().length||

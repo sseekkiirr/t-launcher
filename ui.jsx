@@ -31,6 +31,8 @@ import {
   Columns2,
   Maximize2,
   Minimize2,
+  ChevronDown,
+  ChevronUp,
   Trash2,
   FolderOpen,
   Plug,
@@ -121,6 +123,9 @@ function Console({ id, pid, visible, location, host, status }) {
       t.dispose();
     };
   }, []);
+  useEffect(() => {
+    if (visible) terms.get(id)?.focus();
+  }, [visible, id]);
   return <div className="screen" hidden={!visible} ref={ref} />;
 }
 let drag;
@@ -309,6 +314,7 @@ function Workspace({ p, cards, edit, active }) {
   }
   function openPath(folder, local) {
     const key = uid();
+    revealTerminal();
     paths.current[key] = { folder, local };
     setTabs([...tabs, key]);
     select(key);
@@ -317,12 +323,17 @@ function Workspace({ p, cards, edit, active }) {
   const [tabs, setTabs] = use(() => [uid()]),
     [tab, select] = use(tabs[0]),
     [mode, panes] = use(0),
-    [expanded, setExpanded] = use(false),
+    [terminalMode, setTerminalMode] = use("normal"),
     [exploring, explore] = use(false),
     [revision, bump] = use(0),
     [q, search] = use(""),
     [filter, choose] = use("Все"),
     [height, size] = use(260);
+  const expanded = terminalMode === "expanded";
+  const collapsed = terminalMode === "collapsed";
+  function revealTerminal() {
+    if (collapsed) setTerminalMode("normal");
+  }
   const remote = !!p.host && !paths.current[tab]?.local;
   const phase = states[tab] || "idle";
   const busy = phase === "connecting" || phase === "connected";
@@ -343,6 +354,7 @@ function Workspace({ p, cards, edit, active }) {
       return;
     }
     const next = uid();
+    revealTerminal();
     paths.current[next] = {
       local: false,
       folder: paths.current[tab]?.folder ?? p.folder ?? "~",
@@ -376,6 +388,7 @@ function Workspace({ p, cards, edit, active }) {
     if (!t || t.dead) return alert("Откройте новую вкладку терминала");
     if (paths.current[tab]?.local && card.pid)
       return alert("Для команды SSH-проекта выберите вкладку SSH");
+    revealTerminal();
     if (
       !paths.current[tab]?.local &&
       execute &&
@@ -611,12 +624,14 @@ function Workspace({ p, cards, edit, active }) {
         style={
           expanded
             ? { flex: "1 1 0", minHeight: 0, maxHeight: "none" }
-            : { height }
+            : collapsed
+              ? { maxHeight: "none" }
+              : { height }
         }
       >
         <div
           className="handle"
-          hidden={expanded}
+          hidden={expanded || collapsed}
           onPointerDown={(e) => e.target.setPointerCapture(e.pointerId)}
           onPointerMove={(e) => {
             if (e.buttons) size(Math.max(130, innerHeight - e.clientY));
@@ -628,7 +643,10 @@ function Workspace({ p, cards, edit, active }) {
               <button
                 key={id}
                 className={tab === id ? "on" : ""}
-                onClick={() => select(id)}
+                onClick={() => {
+                  revealTerminal();
+                  select(id);
+                }}
               >
                 <Shell />
                 {paths.current[id]?.local
@@ -651,6 +669,7 @@ function Workspace({ p, cards, edit, active }) {
             <button
               title="Новая вкладка"
               onClick={() => {
+                revealTerminal();
                 const id = uid();
                 setTabs([...tabs, id]);
                 select(id);
@@ -660,6 +679,17 @@ function Workspace({ p, cards, edit, active }) {
             </button>
           </div>
           <button
+            className="terminalCollapse"
+            title={
+              collapsed ? "Восстановить размер терминала" : "Свернуть терминал"
+            }
+            aria-label="Свернуть терминал"
+            aria-pressed={collapsed}
+            onClick={() => setTerminalMode(collapsed ? "normal" : "collapsed")}
+          >
+            {collapsed ? <ChevronUp /> : <ChevronDown />}
+          </button>
+          <button
             className="terminalExpand"
             title={
               expanded ? "Восстановить размер терминала" : "Развернуть терминал"
@@ -667,7 +697,7 @@ function Workspace({ p, cards, edit, active }) {
             aria-label="Развернуть терминал"
             aria-pressed={expanded}
             onClick={() => {
-              setExpanded((v) => !v);
+              setTerminalMode(expanded ? "normal" : "expanded");
               terms.get(tab)?.focus();
             }}
           >
@@ -675,7 +705,7 @@ function Workspace({ p, cards, edit, active }) {
           </button>
         </div>
         {remote && !paths.current[tab] && (
-          <div className="sshIdle">
+          <div className="sshIdle" hidden={collapsed}>
             <Server />
             <div>
               <strong>{p.host}</strong>
@@ -693,7 +723,7 @@ function Workspace({ p, cards, edit, active }) {
               key={id}
               pid={p.id}
               id={id}
-              visible={tab === id}
+              visible={!collapsed && tab === id}
             />
           ),
         )}
