@@ -1,16 +1,48 @@
+// Preserve old keys as permanent IDs so existing parent links and collapsed
+// preferences remain valid. New groups use UUIDs regardless of their names.
 export function groupKey(item) {
-  return item.group ? JSON.stringify([item.pid || "", item.group]) : "";
+  return item.group
+    ? item.groupId || JSON.stringify([item.pid || "", item.group])
+    : "";
 }
 
-// Older projects.json files only stored group names and colors on their members.
 export function groupList(items, saved = []) {
-  const groups = new Map(saved.map((group) => [groupKey(group), group]));
-  for (const { group, pid, groupColor } of items) {
-    if (!group) continue;
-    const key = groupKey({ group, pid });
-    if (!groups.has(key)) groups.set(key, { group, pid, groupColor });
+  const groups = new Map(
+    saved.map((g) => [groupKey(g), { ...g, groupId: groupKey(g) }]),
+  );
+  for (const item of items) {
+    const key = groupKey(item);
+    if (key && !groups.has(key))
+      groups.set(key, {
+        groupId: key,
+        group: item.group,
+        pid: item.pid,
+        groupColor: item.groupColor,
+      });
   }
   return [...groups.values()];
+}
+
+export function nameTaken(groups, candidate) {
+  return groups.some(
+    (other) =>
+      (!candidate.groupId || groupKey(other) !== candidate.groupId) &&
+      (other.pid || "") === (candidate.pid || "") &&
+      (other.parent || "") === (candidate.parent || "") &&
+      other.group === candidate.group,
+  );
+}
+
+export function groupPath(groups, current) {
+  const parts = [];
+  const seen = new Set();
+  while (current && !seen.has(groupKey(current))) {
+    seen.add(groupKey(current));
+    parts.unshift(current.group);
+    if (!current.parent) break;
+    current = groups.find((g) => groupKey(g) === current.parent);
+  }
+  return parts.join(" › ");
 }
 
 export function collections(items, definitions) {
@@ -45,6 +77,7 @@ export function reorder(items, definitions, source, target, after) {
     if (target.key && destination < 0) return;
     const parent = target.inside ? target.key : groups[destination]?.parent;
     if (!canParent(definitions, source, parent)) return;
+    if (nameTaken(definitions, { ...moving, parent })) return;
     const position = target.inside
       ? groups.length
       : destination + Number(after);
@@ -61,6 +94,7 @@ export function reorder(items, definitions, source, target, after) {
     : rows.length;
   rows.splice(position, 0, {
     ...item,
+    groupId: group?.groupId,
     group: group?.group || "",
     groupColor: group?.groupColor,
   });

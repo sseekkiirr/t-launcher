@@ -4,7 +4,13 @@ import Collections, {
   GroupColors,
   colors,
 } from "./Collections.jsx";
-import { reorder, groupKey, groupList } from "./ordering.js";
+import {
+  reorder,
+  groupKey,
+  groupList,
+  groupPath,
+  nameTaken,
+} from "./ordering.js";
 import React, { useState as use, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
@@ -341,26 +347,46 @@ function readLayout(p) {
   }
 }
 function GroupField({ items, form, edit }) {
-  const names = [...new Set(items.map((x) => x.group).filter(Boolean))];
   const name = form.group?.trim();
   return (
     <>
       <label>
         Группа
-        <input
-          list="groups"
-          placeholder="Выберите или введите название"
-          value={form.group || ""}
-          onChange={(e) =>
-            edit({ ...form, group: e.target.value, groupColor: undefined })
-          }
-        />
+        <select
+          name="groupId"
+          value={form.addingGroup ? "new" : groupKey(form)}
+          onChange={(e) => {
+            const selected = items.find((g) => groupKey(g) === e.target.value);
+            edit({
+              ...form,
+              addingGroup: e.target.value === "new",
+              group: selected?.group || "",
+              groupId: selected?.groupId,
+              groupColor: undefined,
+            });
+          }}
+        >
+          <option value="">Без группы</option>
+          {items.map((g) => (
+            <option key={groupKey(g)} value={groupKey(g)}>
+              {groupPath(items, g)}
+            </option>
+          ))}
+          <option value="new">+ Новая группа</option>
+        </select>
       </label>
-      <datalist id="groups">
-        {names.map((g) => (
-          <option key={g} value={g} />
-        ))}
-      </datalist>
+      {form.addingGroup && (
+        <label>
+          Название новой группы
+          <input
+            name="newGroupName"
+            required
+            autoFocus
+            value={form.group || ""}
+            onChange={(e) => edit({ ...form, group: e.target.value })}
+          />
+        </label>
+      )}
       {name && (
         <div className="row palette">
           Цвет группы
@@ -653,6 +679,7 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
                     : p.id,
                 icon: "Shell",
                 group: selectedGroup?.group,
+                groupId: selectedGroup?.groupId,
               })
             }
           >
@@ -902,8 +929,14 @@ function NewGroup({ draft, projectId, groups, close, save }) {
           e.preventDefault();
           const group = e.currentTarget.elements.groupName.value.trim();
           if (!group) return setError("Введите название группы.");
-          const item = { group, pid, groupColor: color, parent: draft.parent };
-          if (groups.some((g) => groupKey(g) === groupKey(item)))
+          const item = {
+            group,
+            groupId: uid(),
+            pid,
+            groupColor: color,
+            parent: draft.parent,
+          };
+          if (nameTaken(groups, item))
             return setError("Группа с таким названием уже есть.");
           setBusy(true);
           try {
@@ -1016,12 +1049,24 @@ function App({ initial }) {
     : catalog.cards.filter((c) => (c.pid || "") === (form?.pid || ""));
   const groupColor =
     form?.groupColor ||
-    groupItems.find((x) => x.group === form?.group?.trim())?.groupColor ||
+    groupItems.find(
+      (x) => form && !form.addingGroup && groupKey(x) === groupKey(form),
+    )?.groupColor ||
     colors.Фиолетовый;
   async function save(remove = false) {
-    const { project, password, clear, remote, ...item } = form;
+    const { project, password, clear, remote, addingGroup, ...item } = form;
     item.id ||= uid();
-    item.group = item.group?.trim() || "";
+    if (addingGroup && !remove) {
+      item.group = item.group?.trim();
+      if (!item.group) return alert("Введите название группы.");
+      if (nameTaken(groupItems, item))
+        return alert(
+          "На верхнем уровне уже есть группа с таким названием. Выберите её из списка.",
+        );
+      item.groupId = uid();
+    } else if (item.group) item.groupId = groupKey(item);
+    else item.groupId = undefined;
+    item.group ||= "";
     item.groupColor = item.group ? groupColor : undefined;
     if (!remove && item.code && /[\x00-\x1f]/.test(item.code))
       return alert("Проверьте управляющие символы");
@@ -1056,9 +1101,7 @@ function App({ initial }) {
         groupKey(g) === groupKey(item) ? { ...g, groupColor } : g,
       );
       next[key] = next[key].map((x) =>
-        x.group === item.group && (x.pid || "") === (item.pid || "")
-          ? { ...x, groupColor }
-          : x,
+        groupKey(x) === groupKey(item) ? { ...x, groupColor } : x,
       );
     }
     if (remove && project) {
@@ -1088,11 +1131,11 @@ function App({ initial }) {
     <GroupPreferences
       projects={catalog.projects}
       cards={catalog.cards}
-      create={(kind, { group, pid }) =>
+      create={(kind, { group, groupId, pid }) =>
         edit(
           kind === "projects"
-            ? { project: true, folder: "~", group }
-            : { pid: pid || "", icon: "Shell", group },
+            ? { project: true, folder: "~", group, groupId }
+            : { pid: pid || "", icon: "Shell", group, groupId },
         )
       }
       saveGroups={(kind, groups, first, updated) =>
@@ -1103,6 +1146,7 @@ function App({ initial }) {
               ? {
                   ...item,
                   group: updated.group,
+                  groupId: updated.group ? groupKey(first) : undefined,
                   groupColor: updated.groupColor,
                 }
               : item,
@@ -1358,6 +1402,9 @@ function App({ initial }) {
                       edit({
                         ...form,
                         groupColor: undefined,
+                        group: "",
+                        groupId: undefined,
+                        addingGroup: false,
                         pid: e.target.checked ? "" : id,
                       })
                     }

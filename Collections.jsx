@@ -8,7 +8,13 @@ import {
   Trash2,
   Plus,
 } from "lucide-react";
-import { collections, groupKey, canParent } from "./ordering.js";
+import {
+  collections,
+  groupKey,
+  canParent,
+  nameTaken,
+  groupPath,
+} from "./ordering.js";
 
 export const colors = {
   Фиолетовый: "#bda6ff",
@@ -56,13 +62,25 @@ function GroupMenu({ menu, items, close, apply, create }) {
   async function save(name, color) {
     if (busy) return;
     const updated = { ...first, group: name, groupColor: color };
-    if (
-      name &&
-      name !== first.group &&
-      items.some((item) => groupKey(item) === groupKey(updated))
-    ) {
+    if (name && name !== first.group && nameTaken(items, updated)) {
       setError("Группа с таким названием уже есть. Выберите другое название.");
       return;
+    }
+    if (!name) {
+      const remaining = items.filter((g) => groupKey(g) !== key);
+      const conflict = remaining.find(
+        (g) =>
+          g.parent === key &&
+          nameTaken(remaining, { ...g, parent: first.parent }),
+      );
+      if (conflict) {
+        setError(
+          "На уровень выше уже есть группа «" +
+            conflict.group +
+            "». Переименуйте или переместите подгруппу перед удалением.",
+        );
+        return;
+      }
     }
     setBusy(true);
     try {
@@ -371,6 +389,19 @@ export default function Collections({
         (!row.id && row.key && from.pid !== row.pid)
       )
         return;
+      if (from.whole) {
+        const moving = definitions.find((g) => groupKey(g) === from.key);
+        if (
+          moving &&
+          nameTaken(definitions, {
+            ...moving,
+            parent: inside ? row.key : row.parent,
+          })
+        ) {
+          if (e.type === "dragover") e.dataTransfer.dropEffect = "none";
+          return;
+        }
+      }
       e.preventDefault();
       if (e.type === "drop") {
         finish();
@@ -455,7 +486,7 @@ export default function Collections({
                 newGroup({
                   kind,
                   parent: key,
-                  parentName: first.group,
+                  parentName: groupPath(definitions, first),
                   pid: first.pid,
                   created: () => {
                     if (closed) toggle(id);

@@ -54,6 +54,9 @@ app.on("browser-window-created", (_, win) => {
  for(const summary of [document.querySelector('aside summary[title="Empty"]'),active('section summary[title="Empty"]'),active('section summary[title="Empty shared"]')]){
    if(summary?.querySelector('.count').textContent!=='0'||summary.parentNode.style.getPropertyValue('--accent')!=='#62dbc8') throw Error('Empty group not restored')
  }
+ for(const root of [document.querySelector("aside"),active("section")]){
+   if(root.querySelectorAll('summary[title="Twin"]').length!==2)throw Error('Lost duplicate names on restart')
+ }
  const projectGroup=document.querySelector('aside summary[title="Work"]').parentNode
  const commandGroup=active('section summary[title="Demo group"]').parentNode
  if(document.querySelector('aside summary').title!=='Second'||active('section summary').title!=='Second')throw Error('Group order lost')
@@ -139,7 +142,9 @@ app.on("browser-window-created", (_, win) => {
             const opened=group(name).parentNode.open
             await menu(name,kind==="cards"?"Создать команду":"Создать проект")
             const editor=document.querySelector(".back form")
-            if(editor.querySelector("input[list=groups]").value!==name||editor.querySelector("input").value)throw Error("Bad group defaults")
+            if(!editor.querySelector("select[name=groupId]").selectedOptions[0].textContent.endsWith(name)||editor.querySelector("input").value)throw Error("Bad group defaults")
+            const labels=[...editor.querySelector("select[name=groupId]").options].map(o=>o.textContent)
+            if((kind==="projects"||original.pid)&&(!labels.includes("Second › Twin")||!labels.includes("Child › Empty › Twin")))throw Error("Missing distinct paths "+labels)
             if(kind==="cards"&&editor.querySelector("input[type=checkbox]").checked!==!original.pid)throw Error("Wrong scope")
             const type=async(input,value)=>{
               Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,value)

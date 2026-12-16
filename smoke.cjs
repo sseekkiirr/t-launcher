@@ -73,10 +73,18 @@ app.on("browser-window-created", (_, win) => {
  el.dispatchEvent(new Event('input',{bubbles:true}))
  await tick()
  }
+ const chooseGroup=async name=>{
+   const select=document.querySelector('form select[name=groupId]')
+   const found=[...select.options].find(o=>o.textContent===name)
+   select.value=found?found.value:'new'
+   select.dispatchEvent(new Event('change',{bubbles:true}))
+   await tick()
+   if(!found)await type(document.querySelector('input[name=newGroupName]'),name)
+ }
  click('aside [title="Создать проект"]')
  await tick()
  await type(document.querySelector('form input'),'Demo')
- await type(document.querySelector('form input[list=groups]'),'Work')
+ await chooseGroup('Work')
  click('.palette [title="Голубой"]')
  await tick()
  click('form .primary')
@@ -85,7 +93,7 @@ app.on("browser-window-created", (_, win) => {
  click('main:not([hidden]) .commandTools .primary')
  await tick()
  await type(document.querySelector('form input'),'Demo command')
- await type(document.querySelector('form input[list=groups]'),'Demo group')
+ await chooseGroup('Demo group')
  click('.palette [title="Зелёный"]')
  await tick()
  await type(document.querySelector('form input[placeholder*=git]'),'pwd')
@@ -112,7 +120,7 @@ app.on("browser-window-created", (_, win) => {
      click(commands?'main:not([hidden]) .commandTools .primary':'aside [title="Создать проект"]')
      await tick()
      await type(document.querySelector('form input'),name)
-     await type(document.querySelector('form input[list=groups]'),'Second')
+     await chooseGroup('Second')
      if(commands)await type(document.querySelector('form input[placeholder*=git]'),'pwd')
      click('form .primary')
      await tick()
@@ -149,6 +157,28 @@ app.on("browser-window-created", (_, win) => {
    await sort(header('Empty'),header('Child'),'inside')
    await sort(header(first),header('Empty'),'inside')
    if(!header('Child').parentNode.contains(header('Empty'))||!header(first).parentNode.contains(header('Child')))throw Error("Move or cycle guard failed")
+   const child=parent=>header(parent).parentNode.querySelector('summary[title="Twin"]')
+   for(const parent of ['Second','Empty','Empty']){
+     const duplicate=!!child(parent)
+     header(parent).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))
+     await tick()
+     ;[...document.querySelectorAll('dialog.menu button')].find(el=>el.textContent==='Создать подгруппу').click()
+     await tick()
+     await type(document.querySelector('.newGroup [name=groupName]'),'Twin')
+     click('.newGroup .primary')
+     await tick()
+     if(duplicate){
+       if(!document.querySelector('.newGroup [role=alert]'))throw Error("Duplicate sibling accepted")
+       document.querySelector('.newGroup').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+       await tick()
+     }
+     if(!child(parent))throw Error("Same name under distinct parents rejected")
+   }
+   await sort(child('Empty'),header('Second'),'inside')
+   if(!child('Empty')||!child('Second'))throw Error("Moved onto duplicate sibling")
+   await sort(rows('Second')[0],child('Second'))
+   if(child('Second').querySelector('.count').textContent!=='1'||child('Empty').querySelector('.count').textContent!=='0')throw Error('Mixed same-name groups')
+   await sort(commands?rows('Twin')[0]:child('Second').parentNode.querySelector(':scope > button'),header('Second'))
    const folded=commands?first:'Second'
    if(commands)header(first).querySelector('.branchToggle').click()
    else header(folded).click()
