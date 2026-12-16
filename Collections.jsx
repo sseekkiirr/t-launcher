@@ -2,12 +2,54 @@ import React, { useRef, useState } from "react";
 import { GripVertical } from "lucide-react";
 import { collections } from "./ordering.js";
 
+const GroupState = React.createContext(null);
+const storageKey = "collapsedGroups";
+function loadCollapsed() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(storageKey)));
+  } catch {
+    return new Set();
+  }
+}
+
+export function GroupPreferences({ projects, cards, children }) {
+  const [collapsed, setCollapsed] = useState(loadCollapsed);
+  // Only prune against the full database, never against a search or filtered view.
+  React.useEffect(() => {
+    const valid = new Set();
+    for (const key of collections(projects).keys())
+      if (key) valid.add("projects:" + key);
+    for (const key of collections(cards).keys())
+      if (key) valid.add("cards:" + key);
+    setCollapsed((previous) => {
+      const next = new Set([...previous].filter((key) => valid.has(key)));
+      return next.size === previous.size ? previous : next;
+    });
+  }, [projects, cards]);
+  React.useEffect(() => {
+    localStorage.setItem(storageKey, JSON.stringify([...collapsed]));
+  }, [collapsed]);
+  function toggle(id) {
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+  return (
+    <GroupState.Provider value={{ collapsed, toggle }}>
+      {children}
+    </GroupState.Provider>
+  );
+}
+
 export default function Collections({
   items,
   commands = false,
   move,
   children,
 }) {
+  const { collapsed, toggle } = React.useContext(GroupState);
   const source = useRef(null);
   const highlighted = useRef(null);
   const [canUngroup, showUngroup] = useState(false);
@@ -116,15 +158,22 @@ export default function Collections({
         });
         const body = commands ? <div className="grid">{content}</div> : content;
         if (!key) return <React.Fragment key={key}>{body}</React.Fragment>;
+        const id = (commands ? "cards:" : "projects:") + key;
         return (
           <details
             key={key}
             className="collection"
-            open
+            open={!collapsed.has(id)}
             style={{ "--accent": first.groupColor || "#bda6ff" }}
             {...target(group)}
           >
-            <summary title={first.group}>
+            <summary
+              title={first.group}
+              onClick={(e) => {
+                e.preventDefault();
+                toggle(id);
+              }}
+            >
               {grip(group)}
               {first.group}
               {commands && !first.pid && " · Общие"} <span>{rows.length}</span>

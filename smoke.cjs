@@ -121,15 +121,26 @@ app.on("browser-window-created", (_, win) => {
    if(rows(first).length!==2||rows('Second').length!==1)throw Error('Move to group '+root)
    await sort(rows(first)[1],rows(first)[0])
    if(!rows(first)[0].textContent.includes('Move'))throw Error('Move before sibling '+root)
+   const folded=commands?first:'Second'
+   header(folded).click()
+   await tick()
    await sort(header(first),header('Second'),true)
+   if(header(folded).parentNode.open)throw Error('Collapsed group opened on reorder '+root)
    if(document.querySelector(root+' summary').title!=='Second')throw Error('Move group '+root)
    if(commands){
      await sort(document.querySelector(root+' article'),header(first))
      if(rows(first).length!==2)throw Error('Moved shared command to private group')
+     const search=document.querySelector('main:not([hidden]) .search input')
+     await type(search,'Keep')
+     await type(search,'')
+     if(header(first).parentNode.open)throw Error('Collapsed group opened after search')
      click('main:not([hidden]) .terminalExpand')
      await tick()
    }
  }
+ ;[...document.querySelectorAll('aside button')].find(el=>el.textContent.includes('Demo')).click()
+ await tick()
+ if(document.querySelector('main:not([hidden]) summary[title="Demo group"]').parentNode.open)throw Error('Collapsed group opened on switch')
  click('aside>button')
  await tick()
  result.push(document.querySelectorAll('main:not([hidden]) article').length,document.querySelectorAll('main:not([hidden]) .screen').length)

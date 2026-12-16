@@ -1,5 +1,5 @@
 import "./Transfers.jsx";
-import Collections from "./Collections.jsx";
+import Collections, { GroupPreferences } from "./Collections.jsx";
 import { reorder } from "./ordering.js";
 import React, { useState as use, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -976,7 +976,7 @@ function App({ initial }) {
   const remote = form?.remote ?? !!form?.host;
   const show = (f) => edit({ ...f, remote: !!f.host });
   return (
-    <>
+    <GroupPreferences projects={projects} cards={cards}>
       <aside>
         <h2>
           <b className="logo">
@@ -1238,7 +1238,7 @@ function App({ initial }) {
           </form>
         </div>
       )}
-    </>
+    </GroupPreferences>
   );
 }
 call("init").then((initial) =>
