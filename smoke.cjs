@@ -24,13 +24,30 @@ app.on("browser-window-created", (_, win) => {
   wc.once("did-finish-load", async () => {
     try {
       await new Promise((r) => setTimeout(r, 1500));
+      const tabKey = async (keyCode, modifiers, expected, count) => {
+        for (const type of ["keyDown", "keyUp"])
+          wc.sendInputEvent({ type, keyCode, modifiers });
+        await new Promise((r) => setTimeout(r, 150));
+        const tabs = await wc.executeJavaScript(
+          `[...document.querySelectorAll('.tabs button:has(.closeTab)')].map(el=>el.classList.contains('on'))`,
+        );
+        if (tabs.length !== count || !tabs[expected])
+          throw Error("Shortcut " + keyCode + " " + tabs);
+      };
+      const tabMods =
+        process.platform === "darwin" ? ["meta"] : ["control", "shift"];
+      await tabKey("T", tabMods, 1, 2);
+      await tabKey("Tab", ["control"], 0, 2);
+      await tabKey("Tab", ["control", "shift"], 1, 2);
+      await tabKey("W", tabMods, 0, 1);
+      console.log("Terminal tab shortcuts passed");
       const result = await wc.executeJavaScript(`(async()=>{
  const click=s=>document.querySelector(s).click()
  click('.run')
  await new Promise(r=>setTimeout(r,800))
  const requireHome=${JSON.stringify(require("os").homedir())}; const lines=document.querySelector('.xterm-rows').innerText
  click('[role=tab][id$="-tab-1"]')
- click('[title="Новая вкладка"]')
+ click('[aria-label="Новая вкладка"]')
  await new Promise(r=>setTimeout(r,800))
  click('[title="Две панели"]')
  await new Promise(r=>setTimeout(r,800))
@@ -340,6 +357,10 @@ app.on("browser-window-created", (_, win) => {
         active('.screen:not([hidden]) textarea').focus()
         if(!await press('KeyJ',true)||active('.terminalExpand').ariaPressed!=='true')throw Error('Expand from terminal')
         await press('KeyJ',true)
+        await press('Digit2')
+        if(active('.explorer').hidden)throw Error('Explorer shortcut')
+        await press('Digit1')
+        if(active('section').hidden)throw Error('Commands shortcut')
         await press('KeyJ')
         await press('KeyB')
         check(0,252)
@@ -349,7 +370,7 @@ app.on("browser-window-created", (_, win) => {
         await press('KeyB',true)
         await press('Comma')
         const dialog=document.querySelector('dialog.shortcutDialog[open]')
-        if(!dialog||dialog.querySelectorAll('[data-shortcut]').length!==5)throw Error('Missing shortcut editor')
+        if(!dialog||dialog.querySelectorAll('[data-shortcut]').length!==11)throw Error('Missing shortcut editor')
         const record=dialog.querySelector('[data-shortcut=projects]')
         record.focus()
         record.click()
@@ -357,8 +378,18 @@ app.on("browser-window-created", (_, win) => {
         await press('KeyJ')
         if(!dialog.querySelector('[role=alert]')||active('.terminalCollapse').ariaPressed!=='true')throw Error('Shortcut conflict')
         await press('Digit8')
+        const rebind=dialog.querySelector('[data-shortcut=showExplorer]')
+        rebind.focus()
+        rebind.click()
+        await tick()
+        await press('Digit9')
         dialog.querySelector('.primary').click()
         await tick()
+        await press('Digit2')
+        if(!active('.explorer').hidden)throw Error("Old shortcut still active")
+        await press('Digit9')
+        if(active('.explorer').hidden)throw Error("New shortcut inactive")
+        await press('Digit1')
         if(!active('header .sidebarToggle').title.endsWith('8'))throw Error('Shortcut tooltip')
         await press('KeyB')
         check(268,252)
@@ -742,6 +773,12 @@ app.on("browser-window-created", (_, win) => {
         if(document.querySelector(".transfer.queued strong").textContent!=="two")throw Error("Drag order lost")
       })()`);
       assert.deepEqual(fs.readdirSync(tmp + "/out"), []);
+      assert.equal(
+        await wc.executeJavaScript(
+          "localStorage.getItem('sidebar:projects:collapsed')",
+        ),
+        "true",
+      );
       win.close();
     } catch (e) {
       console.error(e);

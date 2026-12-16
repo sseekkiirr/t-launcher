@@ -35,7 +35,8 @@ app.on("browser-window-created", (_, win) => {
  const tick=()=>new Promise(r=>setTimeout(r,150))
  if(!active('.terminalCollapse[aria-pressed=true]')||!active('.explorer:not([hidden]) .pane'))throw Error("Project layout lost")
  if(!active('summary[title="Empty shared"][aria-current=true]')||active('article'))throw Error("Selected command group not restored")
- if(document.querySelector('aside').offsetWidth||active('header .sidebarToggle').getAttribute('aria-expanded')!=='false')throw Error('Project sidebar collapse not restored')
+ if(document.querySelector('aside').offsetWidth||active('header .sidebarToggle').getAttribute('aria-expanded')!=='false')throw Error('Project sidebar collapse not restored '+localStorage.getItem('sidebar:projects:collapsed')+' '+document.querySelector('aside').offsetWidth)
+ if(!active('[role=tab][id$="-tab-1"]').title.endsWith('9'))throw Error("Explorer shortcut lost")
  if(!active('header .sidebarToggle').title.endsWith('8'))throw Error('Shortcut lost on restart')
  const mac=navigator.platform.startsWith('Mac')
  window.dispatchEvent(new KeyboardEvent('keydown',{code:'Digit8',metaKey:mac,ctrlKey:!mac,bubbles:true}))
@@ -231,7 +232,7 @@ exec /bin/sh -c "$2"
       assert.ok((await check("connected")).includes("dev project's folder"));
       assert.ok(fs.existsSync(tmp + "/connection-started"));
       await wc.executeJavaScript(
-        `document.querySelector('main:not([hidden]) [title="Новая вкладка"]').click()`,
+        `document.querySelector('main:not([hidden]) [aria-label="Новая вкладка"]').click()`,
       );
       await new Promise((r) => setTimeout(r, 200));
       fs.renameSync(folder, tmp + "/moved");

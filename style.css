@@ -1019,3 +1019,22 @@ aside .caption button {
 .shortcutActions {
   margin-top: 20px;
 }
+
+.closeTab {
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+}
+.closeTab:hover {
+  background: #ffffff24;
+}
+.shortcutDialog[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: 92vh;
+}
+.shortcutList {
+  overflow: auto;
+  min-height: 0;
+  padding: 0 4px;
+}

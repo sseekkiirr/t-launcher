@@ -651,7 +651,11 @@ const api = {
       }
       return { ...p, secret, auto: !!secret && p.auto };
     });
-    return save({ projects, cards: data.cards, groups: data.groups ?? state.groups });
+    return save({
+      projects,
+      cards: data.cards,
+      groups: data.groups ?? state.groups,
+    });
   },
   files: async (id, action, folder, src = "", name = "") => {
     const p = id ? project(id) : {};
@@ -792,6 +796,14 @@ app.whenReady().then(() => {
       sandbox: true,
     },
   });
+  // Reserve Cmd+W for the configurable tab shortcut, not the native Close Window menu item.
+  if (process.platform === "darwin") {
+    win.webContents.on("before-input-event", (_, input) => {
+      win.webContents.setIgnoreMenuShortcuts(
+        input.type === "keyDown" && input.meta && input.code === "KeyW",
+      );
+    });
+  }
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   ipcMain.handle("call", (e, key, ...args) => {
@@ -819,6 +831,7 @@ app.whenReady().then(() => {
         new Promise((resolve) => setTimeout(resolve, 1500).unref()),
       ]);
     }
+    if (!win.isDestroyed()) win.webContents.session.flushStorageData();
     readyToClose = true;
     if (!win.isDestroyed()) win.close();
   });

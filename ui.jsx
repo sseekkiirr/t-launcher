@@ -530,7 +530,54 @@ function Workspace({
     setTerminalMode(expanded ? "normal" : "expanded");
     terms.get(tab)?.focus();
   }
+  const tabStrip = useRef(null);
+  useEffect(() => {
+    if (active)
+      tabStrip.current
+        ?.querySelector(".on")
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, tab]);
+  function showWorkspace(files) {
+    if (files && !mode) panes(1);
+    explore(files);
+  }
+  function newTab() {
+    revealTerminal();
+    const id = uid();
+    setTabs([...tabs, id]);
+    select(id);
+  }
+  function closeTab(id) {
+    const rest = tabs.filter((key) => key !== id);
+    if (!rest.length) rest.push(uid());
+    setTabs(rest);
+    if (tab === id) select(rest[Math.min(tabs.indexOf(id), rest.length - 1)]);
+    delete paths.current[id];
+  }
+  const tabIndex = tabs.indexOf(tab);
+  function offsetIndex(step) {
+    return (tabIndex + step + tabs.length) % tabs.length;
+  }
+  function tabTitle(index) {
+    if (index === tabIndex) return;
+    const tips = [];
+    if (index === offsetIndex(-1))
+      tips.push(shortcutTitle("previousTab", "Предыдущая вкладка"));
+    if (index === offsetIndex(1))
+      tips.push(shortcutTitle("nextTab", "Следующая вкладка"));
+    return tips.join("\n") || undefined;
+  }
+  function cycleTab(step) {
+    revealTerminal();
+    select(tabs[offsetIndex(step)]);
+  }
   const openSettings = useWorkspaceShortcuts(active, {
+    showCommands: expanded ? null : () => showWorkspace(false),
+    showExplorer: expanded ? null : () => showWorkspace(true),
+    newTab,
+    closeTab: () => closeTab(tab),
+    previousTab: () => cycleTab(-1),
+    nextTab: () => cycleTab(1),
     projects: projectSidebar.toggle,
     commands:
       available.length && !exploring && !expanded
@@ -678,10 +725,11 @@ function Workspace({
                 aria-controls={p.id + "-panel-" + i}
                 aria-selected={selected}
                 tabIndex={selected ? 0 : -1}
-                onClick={() => {
-                  if (i && !mode) panes(1);
-                  explore(!!i);
-                }}
+                title={shortcutTitle(
+                  i ? "showExplorer" : "showCommands",
+                  label,
+                )}
+                onClick={() => showWorkspace(!!i)}
                 onKeyDown={(e) => {
                   if (
                     ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)
@@ -888,11 +936,12 @@ function Workspace({
           }}
         />
         <div className="terminalBar">
-          <div className="tabs">
+          <div className="tabs" ref={tabStrip}>
             {tabs.map((id, i) => (
               <button
                 key={id}
                 className={tab === id ? "on" : ""}
+                title={tabTitle(i)}
                 onClick={() => {
                   revealTerminal();
                   select(id);
@@ -905,25 +954,26 @@ function Workspace({
                     ? "SSH"
                     : "Терминал"}{" "}
                 {i + 1}
-                <X
+                <span
+                  className="closeTab"
+                  title={
+                    id === tab
+                      ? shortcutTitle("closeTab", "Закрыть вкладку")
+                      : "Закрыть вкладку"
+                  }
                   onClick={(e) => {
                     e.stopPropagation();
-                    const rest = tabs.filter((x) => x !== id);
-                    if (!rest.length) rest.push(uid());
-                    setTabs(rest);
-                    if (tab === id) select(rest.at(-1));
+                    closeTab(id);
                   }}
-                />
+                >
+                  <X />
+                </span>
               </button>
             ))}
             <button
-              title="Новая вкладка"
-              onClick={() => {
-                revealTerminal();
-                const id = uid();
-                setTabs([...tabs, id]);
-                select(id);
-              }}
+              aria-label="Новая вкладка"
+              title={shortcutTitle("newTab", "Новая вкладка")}
+              onClick={newTab}
             >
               <Plus />
             </button>

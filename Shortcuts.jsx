@@ -9,6 +9,12 @@ const labels = {
   commands: "Показать или скрыть группы команд",
   collapse: "Свернуть терминал до вкладок",
   expand: "Развернуть терминал до заголовка",
+  showCommands: "Перейти к командам",
+  showExplorer: "Перейти в проводник",
+  newTab: "Создать вкладку терминала",
+  closeTab: "Закрыть активную вкладку терминала",
+  previousTab: "Предыдущая вкладка терминала",
+  nextTab: "Следующая вкладка терминала",
   settings: "Открыть настройки приложения",
 };
 const defaults = {
@@ -16,6 +22,12 @@ const defaults = {
   commands: primary + "+Shift+KeyB",
   collapse: primary + "+KeyJ",
   expand: primary + "+Shift+KeyJ",
+  showCommands: primary + "+Digit1",
+  showExplorer: primary + "+Digit2",
+  newTab: mac ? "Meta+KeyT" : "Control+Shift+KeyT",
+  closeTab: mac ? "Meta+KeyW" : "Control+Shift+KeyW",
+  previousTab: "Control+Shift+Tab",
+  nextTab: "Control+Tab",
   settings: primary + "+Comma",
 };
 const modifiers = ["Control", "Alt", "Meta", "Shift"];
@@ -41,6 +53,7 @@ const names = {
   ArrowUp: "↑",
   Space: "Пробел",
   Enter: "Enter",
+  Tab: "Tab",
 };
 function format(binding) {
   if (!binding) return "Не назначено";
@@ -61,7 +74,18 @@ function chord(e) {
 }
 function read() {
   try {
-    return { ...defaults, ...JSON.parse(localStorage.getItem(storage)) };
+    const saved = JSON.parse(localStorage.getItem(storage)) || {};
+    const assigned = new Set(Object.values(saved));
+    return Object.fromEntries(
+      Object.entries(defaults).map(([key, binding]) => [
+        key,
+        typeof saved[key] === "string"
+          ? saved[key]
+          : assigned.has(binding)
+            ? ""
+            : binding,
+      ]),
+    );
   } catch {
     return defaults;
   }
@@ -134,7 +158,7 @@ function ShortcutSettings({ initial, close, save }) {
   }
   function capture(e) {
     if (!record) return;
-    if (e.code === "Tab") {
+    if (e.code === "Tab" && !e.ctrlKey) {
       stop();
       return;
     }
@@ -169,7 +193,7 @@ function ShortcutSettings({ initial, close, save }) {
         (mac || !["KeyB", "KeyJ"].includes(e.code))) ||
       [
         primary + "+KeyQ",
-        primary + "+KeyW",
+        "Control+KeyW",
         primary + "+KeyR",
         primary + "+KeyH",
         primary + "+KeyM",
@@ -221,32 +245,34 @@ function ShortcutSettings({ initial, close, save }) {
         Нажмите на сочетание и введите новое. Esc отменяет ввод. Повторное
         нажатие сочетания терминала возвращает обычный размер.
       </p>
-      {Object.entries(labels).map(([key, label]) => (
-        <div className="row shortcutRow" key={key}>
-          <span className="grow">{label}</span>
-          <button
-            data-shortcut={key}
-            aria-label={label + " · " + format(draft[key])}
-            className={record === key ? "recording" : ""}
-            onClick={() => {
-              warn("");
-              listen(record === key ? null : key);
-            }}
-          >
-            {record === key ? "Нажмите клавиши…" : format(draft[key])}
-          </button>
-          <button
-            title="Убрать сочетание"
-            disabled={!draft[key]}
-            onClick={() => {
-              stop();
-              set({ ...draft, [key]: "" });
-            }}
-          >
-            <X />
-          </button>
-        </div>
-      ))}
+      <div className="shortcutList">
+        {Object.entries(labels).map(([key, label]) => (
+          <div className="row shortcutRow" key={key}>
+            <span className="grow">{label}</span>
+            <button
+              data-shortcut={key}
+              aria-label={label + " · " + format(draft[key])}
+              className={record === key ? "recording" : ""}
+              onClick={() => {
+                warn("");
+                listen(record === key ? null : key);
+              }}
+            >
+              {record === key ? "Нажмите клавиши…" : format(draft[key])}
+            </button>
+            <button
+              title="Убрать сочетание"
+              disabled={!draft[key]}
+              onClick={() => {
+                stop();
+                set({ ...draft, [key]: "" });
+              }}
+            >
+              <X />
+            </button>
+          </div>
+        ))}
+      </div>
       {error && (
         <p role="alert" className="danger">
           {error}
