@@ -1,3 +1,4 @@
+import { rowDrag } from "./rowDrag.js";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -8,7 +9,6 @@ import {
   ChevronRight,
   ChevronUp,
   ChevronDown,
-  GripVertical,
   Pause,
   Play,
   ListOrdered,
@@ -88,6 +88,15 @@ function FolderRows({ item }) {
         return (
           <div
             className={"childRow " + (current ? "current " : "") + state}
+            {...rowDrag(
+              !disabled,
+              (e) => {
+                setDrag(path);
+                e.dataTransfer.setData("text/plain", path);
+                e.dataTransfer.effectAllowed = "move";
+              },
+              () => setDrag(null),
+            )}
             key={path}
             onDragOver={(e) => {
               if (!disabled && drag !== null) {
@@ -103,19 +112,7 @@ function FolderRows({ item }) {
               setDrag(null);
             }}
           >
-            <span
-              className="grip"
-              draggable={!disabled}
-              onDragStart={(e) => {
-                setDrag(path);
-                e.dataTransfer.setData("text/plain", path);
-                e.dataTransfer.effectAllowed = "move";
-              }}
-              onDragEnd={() => setDrag(null)}
-            >
-              {!disabled && <GripVertical />}
-              {i + 1}
-            </span>
+            <span className="queueIndex">{i + 1}</span>
             {[-1, 1].map((step) => (
               <button
                 key={step}
@@ -212,6 +209,20 @@ function Row({ item, index }) {
   return (
     <>
       <div
+        {...rowDrag(
+          !closed,
+          (e) => {
+            dragging = job;
+            e.dataTransfer.setData("text/plain", job);
+            e.dataTransfer.effectAllowed = "move";
+          },
+          () => {
+            dragging = null;
+            document
+              .querySelectorAll(".dropTarget")
+              .forEach((el) => el.classList.remove("dropTarget"));
+          },
+        )}
         data-job={job}
         className={"transfer " + phase}
         onDragOver={(e) => {
@@ -236,25 +247,7 @@ function Row({ item, index }) {
           <Icon />
         ) : (
           <div className="order">
-            <span
-              className="grip"
-              title="Перетащить в очереди"
-              draggable
-              onDragStart={(e) => {
-                dragging = job;
-                e.dataTransfer.setData("text/plain", job);
-                e.dataTransfer.effectAllowed = "move";
-              }}
-              onDragEnd={() => {
-                dragging = null;
-                document
-                  .querySelectorAll(".dropTarget")
-                  .forEach((el) => el.classList.remove("dropTarget"));
-              }}
-            >
-              <GripVertical />
-              {index + 1}
-            </span>
+            <span className="queueIndex">{index + 1}</span>
             <div>
               {[-1, 1].map((step) => (
                 <button

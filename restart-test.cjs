@@ -34,6 +34,7 @@ app.on("browser-window-created", (_, win) => {
  const active=s=>document.querySelector("main:not([hidden]) "+s)
  const tick=()=>new Promise(r=>setTimeout(r,150))
  if(!active('.terminalCollapse[aria-pressed=true]')||!active('.explorer:not([hidden]) .pane'))throw Error("Project layout lost")
+ if(!active('summary[title="Empty shared"][aria-current=true]')||active('article'))throw Error("Selected command group not restored")
  const addresses=[...document.querySelectorAll('main:not([hidden]) .pane input')].map(el=>el.value)
  if(addresses.length!==2||!addresses[0].endsWith('/multi')||!addresses[1].endsWith('/out'))throw Error('Pane paths lost '+addresses)
  active('.terminalCollapse').click()
@@ -50,6 +51,7 @@ app.on("browser-window-created", (_, win) => {
  if(localStorage.getItem('workspace:mac')!==null)throw Error("Layout not cleared")
  ;[...document.querySelectorAll("aside button")].find(el=>el.innerText.includes("Demo")).click()
  await tick()
+ if(!active('.commandTree>button.on')||active('summary[aria-current=true]'))throw Error('Remembered group without opt-in')
  if(!active('section:not([hidden])')||active('footer').style.height!=="260px")throw Error("Disabled layout restored")
  for(const summary of [document.querySelector('aside summary[title="Empty"]'),active('section summary[title="Empty"]'),active('section summary[title="Empty shared"]')]){
    if(summary?.querySelector('.count').textContent!=='0'||summary.parentNode.style.getPropertyValue('--accent')!=='#62dbc8') throw Error('Empty group not restored')

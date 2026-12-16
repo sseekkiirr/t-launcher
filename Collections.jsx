@@ -1,8 +1,8 @@
+import { rowDrag } from "./rowDrag.js";
 import React, { useRef, useState } from "react";
 import {
   FolderPlus,
   ChevronRight,
-  GripVertical,
   Pencil,
   Palette,
   Trash2,
@@ -326,39 +326,19 @@ export default function Collections({
     source.current = null;
     setDragKind("");
   }
-  function grip(row) {
-    const label = row.whole
-      ? "Переместить группу"
-      : commands
-        ? "Переместить команду"
-        : "Переместить проект";
-    return (
-      <span
-        className="sortGrip"
-        draggable
-        title={label}
-        onClick={(e) => {
-          e.stopPropagation();
-          e.preventDefault();
-        }}
-        onDragStart={(e) => {
-          source.current = row;
-          e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData(
-            "application/x-t-launcher-sort",
-            row.id || row.key,
-          );
-          e.dataTransfer.setDragImage(
-            e.currentTarget.closest("article,button,summary"),
-            12,
-            12,
-          );
-          setDragKind(row.whole ? "group" : row.key ? "item" : "");
-        }}
-        onDragEnd={finish}
-      >
-        <GripVertical />
-      </span>
+  function draggable(row) {
+    return rowDrag(
+      true,
+      (e) => {
+        source.current = row;
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData(
+          "application/x-t-launcher-sort",
+          row.id || row.key,
+        );
+        setDragKind(row.whole ? "group" : row.key ? "item" : "");
+      },
+      finish,
     );
   }
   function target(row) {
@@ -448,7 +428,7 @@ export default function Collections({
   }
   function renderItem(item) {
     const row = { key: groupKey(item), id: item.id, pid: item.pid || "" };
-    return children(item, grip(row), target(row));
+    return children(item, { ...draggable(row), ...target(row) });
   }
   function renderGroup(first) {
     const key = groupKey(first);
@@ -471,6 +451,7 @@ export default function Collections({
         style={{ "--accent": first.groupColor || colors.Фиолетовый }}
       >
         <summary
+          {...draggable(group)}
           title={first.group}
           aria-current={commands && selected === key ? "true" : undefined}
           {...target(group)}
@@ -516,7 +497,6 @@ export default function Collections({
             ) : (
               <i className="leaf" />
             ))}
-          {grip(group)}
           <strong>
             {first.group}
             {commands && !first.pid && " · Общие"}

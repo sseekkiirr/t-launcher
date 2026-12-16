@@ -492,6 +492,14 @@ form input,
 select {
   margin-top: 6px;
 }
+select {
+  appearance: none;
+  padding-right: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16'%3E%3Cpath d='M3 6l5 5 5-5' fill='none' stroke='%23bbc1d0' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 12px center;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+}
 form input[type="checkbox"] {
   width: auto;
   accent-color: #ac91fa;
@@ -613,8 +621,8 @@ body {
   font-size: 12px;
 }
 .queueBar select {
-  width: 54px;
-  padding: 5px 7px;
+  width: 58px;
+  padding: 5px 30px 5px 9px;
   font-size: 13px;
   color: #ecebf2;
 }
@@ -630,19 +638,15 @@ body {
   background: #332d4d;
 }
 .order,
-.grip {
+.queueIndex {
   display: flex;
   align-items: center;
   gap: 6px;
   user-select: none;
 }
-.grip {
-  cursor: grab;
-  min-width: 36px;
+.queueIndex {
+  min-width: 18px;
   font-variant-numeric: tabular-nums;
-}
-.grip:active {
-  cursor: grabbing;
 }
 .order button {
   padding: 1px 4px;
@@ -833,34 +837,22 @@ body {
     padding-inline: 15px;
   }
 }
-.sortGrip {
-  display: inline-flex;
-  vertical-align: middle;
-  flex: none;
-  color: inherit;
-  opacity: 0.64;
-  padding: 4px 0;
+[draggable="true"] {
   cursor: grab;
   user-select: none;
 }
-.sortGrip:hover {
-  opacity: 1;
-}
-.sortGrip:active {
+[draggable="true"]:active {
   cursor: grabbing;
 }
-.sortGrip svg {
-  pointer-events: none;
-  width: 15px;
+article pre {
+  cursor: text;
+  user-select: all;
 }
-.collection summary .sortGrip {
-  margin: 0;
+aside button[draggable] {
+  gap: 8px;
+  padding: 9px 8px;
 }
-aside button:has(.sortGrip) {
-  gap: 7px;
-  padding: 8px 6px;
-}
-aside .collection button:has(.sortGrip) {
+aside .collection button[draggable] {
   padding-left: 12px;
 }
 .ungroup {

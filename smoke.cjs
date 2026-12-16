@@ -102,11 +102,11 @@ app.on("browser-window-created", (_, win) => {
  result.push(document.querySelectorAll('main:not([hidden]) article').length)
  const sort=async(start,end,after=false)=>{
    const dataTransfer=new DataTransfer()
-   const handle=start.querySelector('.sortGrip')
+   if(!start.draggable)throw Error('Row not draggable')
    const rect=end.getBoundingClientRect()
    const clientX=after?rect.right-2:rect.left+2
    const clientY=after==="inside"?rect.top+rect.height/2:after?rect.bottom-2:rect.top+2
-   for(const [event,target] of [['dragstart',handle],['dragover',end],['drop',end],['dragend',handle]]){
+   for(const [event,target] of [['dragstart',start],['dragover',end],['drop',end],['dragend',start]]){
      target.dispatchEvent(new DragEvent(event,{bubbles:true,cancelable:true,dataTransfer,clientX,clientY}))
    }
    await tick()
@@ -201,6 +201,8 @@ app.on("browser-window-created", (_, win) => {
      await type(search,'Keep')
      await type(search,'')
      if(header(first).parentNode.open)throw Error('Collapsed group opened after search')
+     header('Second').click()
+     await tick()
      click('main:not([hidden]) .terminalExpand')
      await tick()
    }
@@ -218,6 +220,22 @@ app.on("browser-window-created", (_, win) => {
  remember.click()
  await tick()
  click('form .primary')
+ await tick()
+ const active=s=>document.querySelector('main:not([hidden]) '+s)
+ active('[role=tab][id$="-tab-0"]').click()
+ await tick()
+ const card=active('article')
+ for(const selector of ['pre','button']){
+   const child=card.querySelector(selector)
+   child.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))
+   if(card.draggable)throw Error('Control started a drag')
+   child.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}))
+   if(!card.draggable)throw Error('Card drag not restored')
+ }
+ if(document.querySelector('.sortGrip,.grip')||getComputedStyle(document.querySelector('.queueBar select')).backgroundImage==='none')throw Error('Drag handles or select styling')
+ active('summary[title="Empty shared"]').click()
+ await tick()
+ active('[role=tab][id$="-tab-1"]').click()
  await tick()
  const handle=document.querySelector('main:not([hidden]) .handle')
  handle.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,buttons:1,clientY:innerHeight-184}))
@@ -561,7 +579,8 @@ app.on("browser-window-created", (_, win) => {
         await tick()
         const rows=[...document.querySelectorAll(".transfer.queued")]
         if(rows.length!==2)throw Error("Expected two waiting files")
-        drag(rows[1].querySelector(".grip"),rows[0])
+        if(!rows[1].draggable)throw Error("Queue not draggable")
+        drag(rows[1],rows[0])
         await tick()
         if(document.querySelector(".transfer.queued strong").textContent!=="two")throw Error("Drag order lost")
       })()`);

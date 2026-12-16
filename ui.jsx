@@ -455,6 +455,13 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
         ? Math.max(130, initialLayout.height)
         : 260,
     );
+  const [selected, setGroup] = use(initialLayout.commandGroup || "");
+  const inScope = (c) =>
+    (!c.pid || c.pid === p.id) &&
+    (filter === "Все" || Boolean(c.pid) === (filter === "Проект"));
+  const available = definitions.filter(inScope);
+  const selectedGroup = available.find((g) => groupKey(g) === selected);
+  const selection = selectedGroup || selected === "ungrouped" ? selected : "";
   useEffect(() => {
     const key = layoutKey(p.id);
     if (!p.rememberLayout) {
@@ -465,6 +472,7 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
       key,
       JSON.stringify({
         terminalMode,
+        commandGroup: selection,
         height,
         exploring,
         mode,
@@ -474,6 +482,7 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
   }, [
     p.id,
     p.rememberLayout,
+    selection,
     terminalMode,
     height,
     exploring,
@@ -555,13 +564,6 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
     else t.paste(code);
     t.focus();
   }
-  const [selected, setGroup] = use("");
-  const inScope = (c) =>
-    (!c.pid || c.pid === p.id) &&
-    (filter === "Все" || Boolean(c.pid) === (filter === "Проект"));
-  const available = definitions.filter(inScope);
-  const selectedGroup = available.find((g) => groupKey(g) === selected);
-  const selection = selectedGroup || selected === "ungrouped" ? selected : "";
   const shown = cards.filter(
     (c) =>
       inScope(c) &&
@@ -729,12 +731,11 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
             if (selected === before) setGroup(after);
           }}
         >
-          {(c, grip, drop) => {
+          {(c, drop) => {
             const Icon = icons[c.icon];
             return (
               <article key={c.id} data-group={c.group || ""} {...drop}>
                 <div className="row">
-                  {grip}
                   <b className={"badge " + c.icon}>
                     <Icon />
                   </b>
@@ -1184,14 +1185,13 @@ function App({ initial }) {
           newGroup={newGroup}
           move={move}
         >
-          {(p, grip, drop) => (
+          {(p, drop) => (
             <button
               className={p.id === id ? "on" : ""}
               key={p.id}
               {...drop}
               onClick={() => activate(p.id)}
             >
-              {grip}
               {p.host ? <Server /> : <Monitor />}
               <span>{p.name}</span>
             </button>
@@ -1337,8 +1337,8 @@ function App({ initial }) {
                   />{" "}
                   Запоминать вид проекта после перезапуска
                   <small>
-                    Режим и высоту терминала, выбранную вкладку, число панелей,
-                    их расположение и папки.
+                    Режим и высоту терминала, выбранную вкладку и группу команд,
+                    число панелей, их расположение и папки.
                   </small>
                 </label>
                 <label>
