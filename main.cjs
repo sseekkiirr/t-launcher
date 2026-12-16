@@ -660,6 +660,7 @@ const api = {
     );
   },
   open: (id, pid, cols, rows, location) => {
+    if (closing) return;
     const p = location?.local ? {} : { ...project(pid) };
     if (location) p.folder = location.folder;
     const proc = pty.spawn(
@@ -800,12 +801,24 @@ app.whenReady().then(() => {
   });
   let readyToClose = false;
   win.on("close", async (event) => {
-    if (readyToClose || !queue.jobs.size) return;
+    if (readyToClose) return;
     event.preventDefault();
     if (closing) return;
     closing = true;
     queue.closing = true;
     await Promise.all([...queue.jobs.values()].map((c) => c.suspend()));
+    // Let node-pty deliver native exit callbacks before Electron tears down Node.
+    const exits = [...sessions].map(([id, { proc }]) => {
+      const exited = new Promise((resolve) => proc.onExit(resolve));
+      close(id);
+      return exited;
+    });
+    if (exits.length) {
+      await Promise.race([
+        Promise.all(exits),
+        new Promise((resolve) => setTimeout(resolve, 1500).unref()),
+      ]);
+    }
     readyToClose = true;
     if (!win.isDestroyed()) win.close();
   });
