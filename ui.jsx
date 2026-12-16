@@ -170,8 +170,8 @@ function Pane({ p, start, openPath, revision, refresh, local, toggle }) {
     if (!drag || drag.pid !== p.id || !target) return;
     const { items, local: fromLocal } = drag;
     const results = await Promise.allSettled(
-      items.map(({ name, path }) =>
-        call("transfer", p.id, fromLocal, path, target, name, local),
+      items.map(({ name, path, dir }) =>
+        call("transfer", p.id, fromLocal, path, target, name, local, dir),
       ),
     );
     refresh();

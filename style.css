@@ -527,3 +527,70 @@ body {
   color: #f1edff;
   background: #463966;
 }
+.folderToggle {
+  padding: 6px;
+  gap: 4px;
+  background: #303143;
+  color: #cfbeff;
+}
+.folderRows {
+  background: #161920;
+  padding: 3px 20px 6px 55px;
+}
+.childRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 55px;
+  min-height: 34px;
+  border-top: 1px solid #292d39;
+  color: #acb2c2;
+  font-size: 12px;
+}
+.childRow button {
+  padding: 4px;
+}
+.childRow button:disabled {
+  opacity: 0.25;
+}
+.childRow svg {
+  width: 15px;
+  height: 15px;
+}
+.childRow.current,
+.childRow:hover {
+  background: #242836;
+}
+.childPath {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #e1e3ed;
+}
+.childState {
+  width: 98px;
+  text-align: center;
+}
+.childRow.current .childState {
+  color: #78e0bc;
+}
+.childRow.paused .childState {
+  color: #f9be85;
+}
+.childRow.dropTarget {
+  box-shadow: inset 0 2px #bfa6ff;
+}
+.childRow.cancelled .childPath {
+  text-decoration: line-through;
+  color: #9197a6;
+}
+#transfers:has(.folderRows) {
+  max-height: 39vh;
+}
+#root:has(+ #transfers .folderRows) footer {
+  max-height: 21vh;
+}
+#root:has(+ #transfers .folderRows) .explorer {
+  height: 18vh;
+}

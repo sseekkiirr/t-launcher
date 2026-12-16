@@ -50,7 +50,7 @@ def cache_dir(folder, job):
 
 
 @contextmanager
-def checkpoint(folder, job, discard=False):
+def checkpoint(folder, job, discard=False, keep=False):
     if not job:
         yield None
         return
@@ -66,7 +66,8 @@ def checkpoint(folder, job, discard=False):
     with open(os.path.join(path, 'lock'), 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield path
-        shutil.rmtree(path)
+        if not keep:
+            shutil.rmtree(path)
 
 
 def partial(cache, relative, stamp, size):
@@ -206,7 +207,11 @@ def send(source):
             raise IOError('Некорректный список файлов')
         selected.extend(flags)
     offsets = {}
+    sequence = []
     request = read_header()
+    while request[0] == 'sequence':
+        sequence.extend(request[1])
+        request = read_header()
     while request[0] == 'offsets':
         for index, count in request[1]:
             if type(index) != int or type(count) != int or not 0 <= index < len(files) or not 0 <= count <= files[index][1].st_size:
@@ -215,9 +220,11 @@ def send(source):
         request = read_header()
     if request != ['start']:
         raise IOError('Передача отменена')
-    for index, (flag, (path, info)) in enumerate(zip(selected, files)):
-        if flag == '0':
-            continue
+    indices = [i for i, bit in enumerate(selected) if bit == '1']
+    if sequence and sorted(sequence) != indices:
+        raise ValueError('Некорректный порядок файлов')
+    for index in sequence or indices:
+        path, info = files[index]
         with open(path, 'rb', opener=lambda p, flags: os.open(p, flags | os.O_NOFOLLOW)) as src:
             current = os.fstat(src.fileno())
             if not os.path.samestat(current, info) or current.st_ctime_ns != info.st_ctime_ns:
@@ -252,7 +259,56 @@ def manifest(path, record, files):
         raise ValueError('Неизвестный тип записи')
 
 
-def receive_selected(files, changes, root, name, interactive, cache):
+def inventory(source):
+    result = []
+
+    def visit(path):
+        for name in sorted(os.listdir(path)):
+            child = os.path.join(path, name)
+            if os.path.islink(child):
+                result.append([os.path.relpath(child, source), 0])
+            elif os.path.isdir(child):
+                visit(child)
+            else:
+                result.append([os.path.relpath(child, source), os.lstat(child).st_size])
+
+    if os.path.islink(source):
+        raise ValueError('Выберите обычную папку')
+    visit(source)
+    return result
+
+
+def local_tree(source, dest, files):
+    os.mkdir(dest, 0o700)
+    for name in sorted(os.listdir(source)):
+        src = os.path.join(source, name)
+        dst = os.path.join(dest, name)
+        info = os.lstat(src)
+        if stat.S_ISDIR(info.st_mode):
+            local_tree(src, dst, files)
+        elif stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            with open(dst, 'xb'):
+                pass
+            files.append((dst, 0 if os.path.islink(src) else info.st_size, False, identity(info)))
+        else:
+            raise ValueError('Специальный файл: ' + src)
+
+
+def filter_files(files, root, order):
+    if order is None:
+        return
+    found = set()
+    for path, _, _, _ in files:
+        relative = os.path.relpath(path, root)
+        if relative not in order:
+            os.unlink(path)
+        else:
+            found.add(relative)
+    if len(found) != len(order):
+        raise IOError('Исходный файл отсутствует: ' + next(iter(set(order) - found)))
+
+
+def receive_selected(files, changes, root, name, interactive, cache, order=None, local=None):
     roots = {src for src, _, _ in changes}
 
     def wanted(path):
@@ -262,7 +318,14 @@ def receive_selected(files, changes, root, name, interactive, cache):
             path = os.path.dirname(path)
         return '1'
 
-    flags = ''.join(wanted(path) for path, _, _, _ in files)
+    paths = [os.path.relpath(path, root) for path, _, _, _ in files]
+    flags = ''.join(wanted(path) if order is None or paths[i] in order else '0'
+                    for i, (path, _, _, _) in enumerate(files))
+    indices = [i for i, flag in enumerate(flags) if flag == '1']
+    if order is not None:
+        indices.sort(key=lambda i: order[paths[i]])
+        for start in range(0, len(indices), 128):
+            header('included', [paths[i] for i in indices[start:start+128]])
     total = sum(item[1] for bit, item in zip(flags, files) if bit == '1')
     parts = {}
     offsets = []
@@ -274,17 +337,29 @@ def receive_selected(files, changes, root, name, interactive, cache):
         if offset:
             offsets.append((index, offset))
     done = sum(value for _, value in offsets)
+    if local is not None:
+        progress = Progress(total, local, name, True, cache, done)
+        for i in indices:
+            src = os.path.join(local, paths[i])
+            dst = files[i][0]
+            os.unlink(dst)
+            if os.path.islink(src):
+                os.symlink(os.readlink(src), dst)
+            else:
+                progress.copy(src, dst)
+        return progress
     progress = Progress(total, root, name, done=done) if interactive else None
     for offset in range(0, len(flags), BLOCK_FLAGS):
         header('select', flags[offset:offset + BLOCK_FLAGS])
+    if order is not None:
+        for i in range(0, len(indices), 512):
+            header('sequence', indices[i:i+512])
     for i in range(0, len(offsets), 256):
         header('offsets', offsets[i:i + 256])
     header('start')
     sys.stdout.buffer.flush()
-    for index, (path, size, executable, _) in enumerate(files):
-        flag = flags[index]
-        if flag == '0':
-            continue
+    for index in indices:
+        path, size, executable, _ = files[index]
         if progress:
             progress.file(path)
         part, offset = parts[index]
@@ -370,7 +445,7 @@ def commit(changes):
                 shutil.rmtree(backup)
 
 
-def receive(folder, name, token, source=None, interactive=False, cache=None):
+def receive(folder, name, token, source=None, interactive=False, cache=None, order=None):
     check_name(name)
     folder = os.path.realpath(folder)
     target = os.path.join(folder, name)
@@ -380,16 +455,21 @@ def receive(folder, name, token, source=None, interactive=False, cache=None):
         source = os.path.realpath(source)
         if os.path.commonpath([source, target]) in (source, target):
             raise ValueError('Пути пересекаются')
-        planned = plan_changes(source, target, token)
+        if order is None:
+            planned = plan_changes(source, target, token)
     with tempfile.TemporaryDirectory(dir=cache or folder) as tmp:
-        if source is None:
+        if source is None or order is not None:
             dest = os.path.join(tmp, 'new')
             files = []
-            manifest(dest, read_header(), files)
-            if read_header() != ['manifest']:
-                raise IOError('Список файлов неполон')
+            if source is not None:
+                local_tree(source, dest, files)
+            else:
+                manifest(dest, read_header(), files)
+                if read_header() != ['manifest']:
+                    raise IOError('Список файлов неполон')
+            filter_files(files, dest, order)
             changes = plan_changes(dest, target, token)
-            progress = receive_selected(files, changes, dest, name, interactive, cache)
+            progress = receive_selected(files, changes, dest, name, interactive, cache, order, source)
         else:
             progress = None
             if interactive:
@@ -419,10 +499,17 @@ def receive(folder, name, token, source=None, interactive=False, cache=None):
 action, *args = json.loads(sys.argv[1])
 if action == 'send':
     send(*args)
-elif action == 'receive':
+elif action == 'inventory':
+    print(json.dumps(inventory(*args)))
+elif action in ('receive', 'batch'):
+    order = None
+    keep = False
+    if action == 'batch':
+        count, keep = read_header()
+        order = {read_header()[0]: i for i in range(count)}
     job = args.pop() if len(args) == 6 else None
-    with checkpoint(args[0], job) as cache:
-        receive(*args, cache=cache)
+    with checkpoint(args[0], job, keep=keep) as cache:
+        receive(*args, cache=cache, order=order)
 elif action == 'discard':
     with checkpoint(*args, discard=True):
         pass

@@ -197,6 +197,95 @@ os.execl("/bin/sh","sh","-c",cmd)
         "Queue order, concurrency, global and individual pause passed",
         sequence,
       );
+      fs.mkdirSync(tmp + "/group/nested", { recursive: true });
+      fs.mkdirSync(tmp + "/group-out/nested", { recursive: true });
+      for (const f of ["a", "b", "c", "d"])
+        fs.writeFileSync(tmp + "/group/nested/" + f, Buffer.alloc(786432, f));
+      fs.writeFileSync(tmp + "/group-out/nested/d", "keep");
+      const folderOrder = await wc.executeJavaScript(`(async()=>{
+        const tmp=${JSON.stringify(tmp)}
+        const {call}=window.bridge
+        const tick=()=>new Promise(r=>setTimeout(r,30))
+        const wait=async fn=>{
+          for(let i=0;i<180;i++){await tick();if(fn())return}
+          throw Error("Folder timeout: "+document.querySelector("#transfers").innerText)
+        }
+        await call("configureQueue","pause")
+        const task=call("transfer","mock",true,tmp+"/group",tmp,"group-out",false,true)
+        const find=s=>document.querySelector(s)
+        await wait(()=>find(".queued .folderToggle"))
+        find(".queued .folderToggle").click()
+        const rows=()=>[...document.querySelectorAll(".folderRows .childRow")]
+        await wait(()=>rows().length===4)
+        const child=letter=>rows().find(r=>r.querySelector(".childPath").textContent==="nested/"+letter)
+        const click=(letter,title)=>child(letter).querySelector('[title="'+title+'"]').click()
+        click("b","Приостановить файл")
+        click("d","Отменить передачу файла")
+        click("c","Файл выше")
+        await wait(()=>child("c")===rows()[1])
+        click("c","Файл выше")
+        await wait(()=>child("c")===rows()[0]&&child("b").classList.contains("paused")&&child("d").classList.contains("cancelled"))
+        const order=[]
+        window.bridge.progress(update=>{
+          if(update.name==="group-out"&&update.phase==="copying"&&update.file.startsWith("group-out/")&&!order.includes(update.file))order.push(update.file)
+        })
+        await call("configureQueue","run")
+        await wait(()=>child("a").classList.contains("done")&&find(".transfer.paused .folderToggle"))
+        const output=await call("files","mac","list",tmp+"/group-out/nested")
+        if(output.items.map(i=>i.name).sort().join()!=="a,c,d")throw Error("Incorrect partial folder")
+        click("b","Продолжить файл")
+        await task
+        return order
+      })()`);
+      assert.deepEqual(folderOrder, [
+        "group-out/nested/c",
+        "group-out/nested/a",
+        "group-out/nested/b",
+      ]);
+      assert.equal(
+        fs.readFileSync(tmp + "/group-out/nested/d", "utf8"),
+        "keep",
+      );
+      for (const f of ["a", "b", "c"])
+        assert.deepEqual(
+          fs.readFileSync(tmp + "/group-out/nested/" + f),
+          fs.readFileSync(tmp + "/group/nested/" + f),
+        );
+      await wc.executeJavaScript(
+        `window.bridge.call("transfer","mac",false,${JSON.stringify(tmp)}+"/group",${JSON.stringify(tmp)},"local-group",false,true)`,
+      );
+      assert.equal(fs.readdirSync(tmp + "/local-group/nested").length, 4);
+      console.log("Folder controls passed", folderOrder);
+      fs.mkdirSync(tmp + "/active");
+      fs.writeFileSync(tmp + "/active/big", Buffer.alloc(4194304, 3));
+      fs.writeFileSync(tmp + "/active/next", "next");
+      await wc.executeJavaScript(`(async()=>{
+        const tmp=${JSON.stringify(tmp)}
+        const task=window.bridge.call("transfer","mock",true,tmp+"/active",tmp,"active-out",false,true)
+        const wait=async f=>{
+          for(let i=0;i<200;i++){
+            await new Promise(r=>setTimeout(r,35))
+            if(f())return
+          }
+          throw Error("No child progress: "+document.querySelector("#transfers").innerText)
+        }
+        const row=()=>document.querySelector(".copying .folderToggle")
+        await wait(row)
+        row().click()
+        const big=()=>[...document.querySelectorAll(".childRow")].find(el=>el.querySelector(".childPath")?.textContent==="big")
+        await wait(()=>big()&&document.querySelector(".transfer.copying progress")?.value>10)
+        big().querySelector('[title="Приостановить файл"]').click()
+        await wait(()=>big()?.classList.contains("paused")&&document.querySelector(".transfer.paused .folderToggle"))
+        const listed=await window.bridge.call("files","mac","list",tmp+"/active-out")
+        if(listed.items.length!==1||listed.items[0].name!=="next")throw Error("Unexpected partial folder")
+        big().querySelector('[title="Продолжить файл"]').click()
+        await task
+      })()`);
+      assert.deepEqual(
+        fs.readFileSync(tmp + "/active-out/big"),
+        fs.readFileSync(tmp + "/active/big"),
+      );
+      console.log("Mid-file pause and resume passed");
       const cancelled = await wc.executeJavaScript(`(async()=>{
         const tmp=${JSON.stringify(tmp)}
         const task=window.bridge.call("transfer","mock",true,tmp+"/source/nested/test",tmp+"/cancel","old",false)

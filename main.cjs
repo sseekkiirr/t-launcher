@@ -197,7 +197,16 @@ function restoreJobs() {
     }
   }
 }
-async function transfer(p, fromLocal, source, folder, name, toLocal, restored) {
+async function transfer(
+  p,
+  fromLocal,
+  source,
+  folder,
+  name,
+  toLocal,
+  restored,
+  directory = false,
+) {
   if (closing) return;
 
   const code = fs.readFileSync(path.join(__dirname, "transfer.py"), "utf8");
@@ -238,11 +247,14 @@ async function transfer(p, fromLocal, source, folder, name, toLocal, restored) {
     folder,
     name,
     toLocal,
+    directory: restored?.directory ?? directory,
+    children: restored?.children,
     progress: restored?.progress || {},
   };
   let lastWrite = 0;
   function persist() {
     record.choices = [...choices];
+    record.childrenHeld = childrenHeld;
     record.manual = manual;
     record.started = started;
     saveJob(record);
@@ -252,7 +264,12 @@ async function transfer(p, fromLocal, source, folder, name, toLocal, restored) {
   const settled = new Promise((resolve) => {
     finish = resolve;
   });
-  let snapshot = { job, ...record.progress };
+  let snapshot = {
+    job,
+    directory: record.directory,
+    children: record.children,
+    ...record.progress,
+  };
 
   let cancelled = false,
     committing = false,
@@ -261,11 +278,17 @@ async function transfer(p, fromLocal, source, folder, name, toLocal, restored) {
     wake;
   const notify = (phase, extra = {}) => {
     snapshot = { ...snapshot, phase, ...extra };
-    if (phase === "copying") {
+    if (phase === "copying" && extra.done !== undefined) {
       record.progress = extra;
       if (Date.now() - lastWrite >= 1000) persist();
     }
-    if (!win.isDestroyed()) win.webContents.send("transfer-progress", snapshot);
+    if (!win.isDestroyed()) {
+      const { children, ...brief } = snapshot;
+      win.webContents.send(
+        "transfer-progress",
+        phase === "copying" && !extra.children ? brief : snapshot,
+      );
+    }
   };
   const route = same
     ? p.host || "Mac"
@@ -300,7 +323,68 @@ async function transfer(p, fromLocal, source, folder, name, toLocal, restored) {
     notify("pausing");
     stop?.();
   }
+  let scanning,
+    childrenHeld = !!restored?.childrenHeld;
+  const included = new Set();
+  function pending() {
+    return record.children?.filter((c) => c.state === "pending") || [];
+  }
+  function hasPaused() {
+    return record.children?.some((c) => c.state === "paused");
+  }
+  function publish() {
+    persist();
+    notify(snapshot.phase, { children: record.children });
+  }
+  async function scan() {
+    if (!record.directory || record.children) return;
+    if (!endpointValid()) throw Error("Параметры подключения изменились");
+    if (!scanning)
+      scanning = run(
+        fromLocal ? {} : p,
+        "python3",
+        ["-c", code, JSON.stringify(["inventory", source])],
+        "",
+      )
+        .then((output) => {
+          if (cancelled || closing || !queue.jobs.has(job)) return;
+          record.children = JSON.parse(output).map(([path, size]) => ({
+            path,
+            size,
+            state: "pending",
+          }));
+          publish();
+        })
+        .finally(() => {
+          scanning = null;
+        });
+    await scanning;
+  }
+  function editChild(action, file, target) {
+    if (closing || committing || cancelled) return;
+    const files = record.children || [];
+    const index = files.findIndex((c) => c.path === file);
+    const child = files[index];
+    if (!child || !["pending", "paused"].includes(child.state)) return;
+    if (action === "move") {
+      const to = files.findIndex((c) => c.path === target);
+      if (to < 0 || to === index) return;
+      files.splice(index, 1);
+      files.splice(to, 0, child);
+    } else if (action === "pause") child.state = "paused";
+    else if (action === "cancel") child.state = "cancelled";
+    else if (action === "resume") child.state = "pending";
+    else return;
+    publish();
+    if (!pending().length && !hasPaused()) return control.cancel();
+    if (childrenHeld && pending().length) {
+      childrenHeld = false;
+      if (!manual && !restoredWait) control.resume();
+    } else if (!wake) halt();
+  }
   const control = {
+    scan,
+    editChild,
     snapshot: () => snapshot,
     ready: () => !!wake && !held && !cancelled,
     start() {
@@ -351,6 +435,11 @@ async function transfer(p, fromLocal, source, folder, name, toLocal, restored) {
     },
     resume() {
       if (closing || cancelled || !wake) return;
+      if (childrenHeld) {
+        for (const child of record.children)
+          if (child.state === "paused") child.state = "pending";
+        childrenHeld = false;
+      }
       manual = false;
       held = false;
       restoredWait = false;
@@ -360,10 +449,12 @@ async function transfer(p, fromLocal, source, folder, name, toLocal, restored) {
     },
   };
   async function attempt() {
+    included.clear();
+    const batch = pending();
     const token = randomUUID();
     const reader = same ? null : start(fromLocal, ["send", source]);
     const writer = start(toLocal, [
-      "receive",
+      record.directory ? "batch" : "receive",
       folder,
       name,
       token,
@@ -384,6 +475,10 @@ async function transfer(p, fromLocal, source, folder, name, toLocal, restored) {
       try {
         if (cancelled || paused) return;
         const [event, dst, incoming, existing, stamp] = JSON.parse(line);
+        if (event === "included") {
+          for (const file of dst) included.add(file);
+          return;
+        }
         if (event === "progress") {
           notify("copying", { file: dst, done: incoming, total: existing });
           return;
@@ -403,7 +498,11 @@ async function transfer(p, fromLocal, source, folder, name, toLocal, restored) {
           reader.stdin.write(line + "\n");
           return;
         }
-        if (reader && event === "offsets" && Array.isArray(dst)) {
+        if (
+          reader &&
+          ["offsets", "sequence"].includes(event) &&
+          Array.isArray(dst)
+        ) {
           reader.stdin.write(line + "\n");
           return;
         }
@@ -469,6 +568,11 @@ async function transfer(p, fromLocal, source, folder, name, toLocal, restored) {
       });
     reader?.stdin.on("error", () => writer.stdin.end());
     writer.stdin.on("error", () => reader?.kill());
+    if (record.directory) {
+      writer.stdin.write(JSON.stringify([batch.length, hasPaused()]) + "\n");
+      for (const child of batch)
+        writer.stdin.write(JSON.stringify([child.path]) + "\n");
+    }
     reader?.stdout.pipe(writer.stdin, { end: false });
     // On sender failure let the receiver see EOF and clean up its staging directory.
     return Promise.allSettled([
@@ -509,11 +613,14 @@ async function transfer(p, fromLocal, source, folder, name, toLocal, restored) {
       await new Promise((resolve) => {
         wake = resolve;
         if (held)
-          notify(manual || restoredWait ? "paused" : "interrupted", {
-            ...details,
-            reason,
-            restored: restoredWait,
-          });
+          notify(
+            manual || restoredWait || childrenHeld ? "paused" : "interrupted",
+            {
+              ...details,
+              reason,
+              restored: restoredWait,
+            },
+          );
         else queued();
         queue.release(job);
       });
@@ -525,8 +632,27 @@ async function transfer(p, fromLocal, source, folder, name, toLocal, restored) {
       notify("planning", { ...details, reason: "", restored: false });
       reason = "";
       try {
+        await scan();
+        if (cancelled || closing || paused) continue;
+        if (hasPaused() && !pending().length) {
+          childrenHeld = held = true;
+          reason = "Все оставшиеся файлы на паузе";
+          continue;
+        }
         await attempt();
         if (committing) {
+          for (const child of pending())
+            child.state = included.has(child.path) ? "done" : "skipped";
+          if (hasPaused()) {
+            committing = false;
+            childrenHeld = held = true;
+            reason = "Остались файлы на паузе";
+            record.progress = {};
+            snapshot = { ...snapshot, file: name, done: 0, total: undefined };
+            stop = null;
+            persist();
+            continue;
+          }
           fs.rmSync(queuePath(job), { force: true });
           notify("complete");
           return;
@@ -573,7 +699,19 @@ const api = {
   cancelTransfer: (job) => queue.jobs.get(job)?.cancel(),
   pauseTransfer: (job) => queue.jobs.get(job)?.pause(),
   resumeTransfer: (job) => queue.jobs.get(job)?.resume(),
-  transfer: (id, ...args) => transfer(project(id), ...args),
+  folderFiles: (id) => queue.jobs.get(id)?.scan(),
+  editChild: (id, ...args) => queue.jobs.get(id)?.editChild(...args),
+  transfer: (id, fromLocal, source, folder, name, toLocal, directory = false) =>
+    transfer(
+      project(id),
+      fromLocal,
+      source,
+      folder,
+      name,
+      toLocal,
+      null,
+      directory,
+    ),
   init: () => ({ ...view(), ...metadata() }),
   pick: async () =>
     (await dialog.showOpenDialog(win, { properties: ["openDirectory"] }))
