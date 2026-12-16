@@ -55,6 +55,52 @@ app.on("browser-window-created", (_, win) => {
       assert.equal(fs.readFileSync(tmp + "/out/one", "utf8"), "1");
       console.log("Multiple selection, drag reorder and queue restore passed");
       console.log("Restart recovery passed", { saved, retry });
+      // Only a local shell in the temporary test profile. Never invoke real ssh.
+      const folder = tmp + "/dev project's folder";
+      fs.mkdirSync(folder);
+      fs.writeFileSync(
+        tmp + "/mock/ssh",
+        `#!/bin/sh
+while [ "$#" -gt 2 ]; do shift; done
+[ "$1" = "mock.invalid" ] || exit 1
+export HOME="$(dirname "$(dirname "$0")")"
+export SHELL=/bin/sh
+touch "$HOME/connection-started"
+exec /bin/sh -c "$2"
+`,
+      );
+      const check = async (result) =>
+        wc.executeJavaScript(`(async()=>{
+        const tick=()=>new Promise(r=>setTimeout(r,80))
+        const find=s=>document.querySelector("main:not([hidden]) "+s)
+        find(".sshAction").click()
+        for(let i=0;i<60;i++){
+          await tick()
+          if(find(".sshState.${result}")){
+            await tick()
+            return find(".screen:not([hidden]) .xterm-rows").innerText
+          }
+        }
+        throw Error(find("footer").innerText+" "+find("header").innerText)
+      })()`);
+      await wc.executeJavaScript(
+        `[...document.querySelectorAll("aside>button")].find(el=>el.innerText.includes("Mock")).click()`,
+      );
+      await new Promise((r) => setTimeout(r, 400));
+      assert.ok(!fs.existsSync(tmp + "/connection-started"));
+      assert.ok((await check("connected")).includes("dev project's folder"));
+      assert.ok(fs.existsSync(tmp + "/connection-started"));
+      await wc.executeJavaScript(
+        `document.querySelector('main:not([hidden]) [title="Новая вкладка"]').click()`,
+      );
+      await new Promise((r) => setTimeout(r, 200));
+      fs.renameSync(folder, tmp + "/moved");
+      assert.ok((await check("failed")).includes("Проверьте адрес"));
+      fs.renameSync(tmp + "/moved", folder);
+      assert.ok((await check("connected")).includes("dev project's folder"));
+      console.log(
+        "Explicit SSH connection, project directory, failed cd and retry passed",
+      );
       win.close();
     } catch (e) {
       console.error(e);
@@ -63,4 +109,4 @@ app.on("browser-window-created", (_, win) => {
   });
 });
 require("./main.cjs");
-setTimeout(() => app.exit(2), 20000);
+setTimeout(() => app.exit(2), 35000);

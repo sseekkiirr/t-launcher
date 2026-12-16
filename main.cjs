@@ -100,6 +100,14 @@ const cd = (p) =>
           : quote(p.folder)) +
       " && "
     : "";
+function sshSession(p, id) {
+  if (!/^[0-9a-f-]{36}$/.test(id)) throw Error("Некорректная вкладка");
+  const enter = cd({ ...p, folder: p.folder || "~" });
+  const command =
+    enter +
+    `printf '\\033]777;${id}\\007' && printf 'Подключено · ' && pwd && exec "\${SHELL:-/bin/sh}" -i`;
+  return "sh -c " + quote(command);
+}
 function run(p, cmd, args, input, auth) {
   return new Promise((resolve, reject) => {
     const child = p.host
@@ -658,8 +666,12 @@ const api = {
       p.host
         ? [
             "-tt",
+            "-o",
+            "ConnectTimeout=15",
+            "-o",
+            "ServerAliveInterval=20",
             ...sshArgs(p),
-            ...(p.folder ? [cd(p) + 'exec "$SHELL" -l'] : []),
+            sshSession(p, id),
           ]
         : ["-l"],
       {
@@ -674,9 +686,18 @@ const api = {
     proc.onData((s) => {
       if (sessions.has(id)) win.webContents.send("output", id, s);
     });
-    proc.onExit(() => {
+    proc.onExit(({ exitCode }) => {
       if (sessions.delete(id))
-        win.webContents.send("output", id, "\r\n[Сеанс завершён]", true);
+        win.webContents.send(
+          "output",
+          id,
+          p.host && exitCode
+            ? "\r\n[SSH завершён · код " +
+                exitCode +
+                ". Проверьте адрес, ключ и рабочую папку в настройках проекта.]"
+            : "\r\n[Сеанс завершён]",
+          true,
+        );
     });
   },
   input: (id, s) => sessions.get(id)?.proc.write(s),

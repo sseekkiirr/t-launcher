@@ -594,3 +594,53 @@ body {
 #root:has(+ #transfers .folderRows) .explorer {
   height: 18vh;
 }
+.sshState {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #a4a9b9;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.sshState:before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.sshState.connected {
+  color: #68dac0;
+}
+.sshState.connecting {
+  color: #f5ba77;
+}
+.sshState.failed {
+  color: #ff939d;
+}
+.sshIdle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  flex: 1;
+  padding: 12px 18px;
+  min-height: 0;
+}
+.sshIdle > svg {
+  color: #b39aff;
+  width: 25px;
+  height: 25px;
+}
+.sshIdle > div {
+  min-width: 0;
+  overflow: hidden;
+}
+.sshIdle small,
+.sshIdle strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 45vw;
+}

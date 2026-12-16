@@ -31,6 +31,8 @@ import {
   Columns2,
   Trash2,
   FolderOpen,
+  Plug,
+  Unplug,
 } from "lucide-react";
 import "./style.css";
 const icons = {
@@ -57,10 +59,13 @@ window.bridge.output((id, s, done) => {
   let t = terms.get(id);
   if (t) {
     t.write(s);
-    if (done) t.dead = true;
+    if (done) {
+      t.dead = true;
+      t.ended?.();
+    }
   }
 });
-function Console({ id, pid, visible, location }) {
+function Console({ id, pid, visible, location, host, status }) {
   const ref = useRef();
   useEffect(() => {
     const t = new Terminal({
@@ -79,7 +84,23 @@ function Console({ id, pid, visible, location }) {
     t.loadAddon(fit);
     t.open(ref.current);
     fit.fit();
+    if (host) {
+      status("connecting");
+      t.writeln("SSH · " + host + " · подключение…");
+      t.writeln("Рабочая папка · " + (location.folder || "~"));
+      t.parser.registerOscHandler(777, (value) => {
+        if (value !== id) return false;
+        if (!t.dead) {
+          t.connected = true;
+          status("connected");
+        }
+        return true;
+      });
+      t.ended = () => status(t.connected ? "closed" : "failed");
+      t.focus();
+    }
     call("open", id, pid, t.cols, t.rows, location).catch((e) => {
+      t.ended?.();
       t.dead = true;
       t.writeln(e.message);
     });
@@ -280,6 +301,10 @@ function Pane({ p, start, openPath, revision, refresh, local, toggle }) {
 }
 function Workspace({ p, cards, edit, active }) {
   const paths = useRef({});
+  const [states, updateStates] = use({});
+  function setStatus(id, phase) {
+    updateStates((prev) => ({ ...prev, [id]: phase }));
+  }
   function openPath(folder, local) {
     const key = uid();
     paths.current[key] = { folder, local };
@@ -294,7 +319,54 @@ function Workspace({ p, cards, edit, active }) {
     [q, search] = use(""),
     [filter, choose] = use("Все"),
     [height, size] = use(260);
+  const remote = !!p.host && !paths.current[tab]?.local;
+  const phase = states[tab] || "idle";
+  const busy = phase === "connecting" || phase === "connected";
+  function connect() {
+    if (busy) {
+      if (
+        phase === "connected" &&
+        !confirm("Закрыть SSH-сеанс в этой вкладке?")
+      )
+        return;
+      call("close", tab);
+      const term = terms.get(tab);
+      if (term) {
+        term.dead = true;
+        term.writeln("\r\n[Соединение закрыто]");
+      }
+      setStatus(tab, "closed");
+      return;
+    }
+    const next = uid();
+    paths.current[next] = {
+      local: false,
+      folder: paths.current[tab]?.folder ?? p.folder ?? "~",
+    };
+    setTabs(tabs.map((id) => (id === tab ? next : id)));
+    select(next);
+    setStatus(next, "connecting");
+  }
+  const connectButton = (
+    <button
+      className={busy ? "on sshAction" : "primary sshAction"}
+      onClick={connect}
+    >
+      {busy ? <Unplug /> : <Plug />}
+      {phase === "connected"
+        ? "Отключиться"
+        : phase === "connecting"
+          ? "Отменить"
+          : phase === "failed"
+            ? "Повторить"
+            : "Подключиться"}
+    </button>
+  );
   function send(code, execute, card) {
+    if (remote && phase !== "connected")
+      return alert(
+        "Сначала подключитесь по SSH и дождитесь входа в рабочую папку.",
+      );
     const t = terms.get(tab);
     if (/[\x00-\x1f]/.test(code)) return alert("Недопустимые символы в пути");
     if (!t || t.dead) return alert("Откройте новую вкладку терминала");
@@ -345,6 +417,22 @@ function Workspace({ p, cards, edit, active }) {
           </small>
         </div>
         <span className="grow" />
+        {remote && (
+          <>
+            <span role="status" className={"sshState " + phase}>
+              {
+                {
+                  idle: "Нет подключения",
+                  connecting: "Подключение…",
+                  connected: "Подключено",
+                  closed: "Отключено",
+                  failed: "Ошибка SSH",
+                }[phase]
+              }
+            </span>
+            {connectButton}
+          </>
+        )}
         <button
           className={mode ? "on" : ""}
           onClick={() => panes(mode ? 0 : 1)}
@@ -495,7 +583,12 @@ function Workspace({ p, cards, edit, active }) {
               onClick={() => select(id)}
             >
               <Shell />
-              {paths.current[id]?.local ? "Mac" : "Терминал"} {i + 1}
+              {paths.current[id]?.local
+                ? "Mac"
+                : p.host
+                  ? "SSH"
+                  : "Терминал"}{" "}
+              {i + 1}
               <X
                 onClick={(e) => {
                   e.stopPropagation();
@@ -518,15 +611,29 @@ function Workspace({ p, cards, edit, active }) {
             <Plus />
           </button>
         </div>
-        {tabs.map((id) => (
-          <Console
-            location={paths.current[id]}
-            key={id}
-            pid={p.id}
-            id={id}
-            visible={tab === id}
-          />
-        ))}
+        {remote && !paths.current[tab] && (
+          <div className="sshIdle">
+            <Server />
+            <div>
+              <strong>{p.host}</strong>
+              <small>После входа откроется {p.folder || "~"}</small>
+            </div>
+            {connectButton}
+          </div>
+        )}
+        {tabs.map((id) =>
+          p.host && !paths.current[id] ? null : (
+            <Console
+              host={paths.current[id]?.local ? "" : p.host}
+              status={(value) => setStatus(id, value)}
+              location={paths.current[id]}
+              key={id}
+              pid={p.id}
+              id={id}
+              visible={tab === id}
+            />
+          ),
+        )}
       </footer>
     </main>
   );

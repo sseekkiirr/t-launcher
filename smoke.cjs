@@ -64,7 +64,7 @@ app.on("browser-window-created", (_, win) => {
       await wc.executeJavaScript(`(async()=>{
         const {call}=window.bridge
         const db=await call('init')
-        db.projects.push({id:'mock',host:'mock.invalid',name:'Mock'})
+        db.projects.push({id:'mock',host:'mock.invalid',name:'Mock',folder:"~/dev project's folder"})
         await call('update',db)
         const tmp=${JSON.stringify(tmp)}
         await call('transfer','mock',true,tmp+'/source',tmp,'remote',false)
