@@ -243,7 +243,7 @@ app.on("browser-window-created", (_, win) => {
  return result
  })()`);
       const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
-      const dragSidebar = async (selector, width) => {
+      const dragDivider = async (selector, width) => {
         const { x, y, current } = await wc.executeJavaScript(`(()=>{
           const panel=document.querySelector('${selector}')
           const box=panel.getBoundingClientRect()
@@ -251,7 +251,7 @@ app.on("browser-window-created", (_, win) => {
         })()`);
         const end = x + width - current;
         await wc.executeJavaScript(
-          `document.querySelector('${selector}').nextElementSibling.addEventListener('pointerdown',e=>{window.testPointer=e.pointerId},{once:true})`,
+          `document.querySelector('${selector}').parentElement.querySelector(':scope > .sidebarDivider').addEventListener('pointerdown',e=>{window.testPointer=e.pointerId},{once:true})`,
         );
         wc.sendInputEvent({
           type: "mouseDown",
@@ -264,7 +264,7 @@ app.on("browser-window-created", (_, win) => {
         // Electron's synthetic mouseMove reports buttons=0 even with leftButton.
         const halfway = Math.round((x + end) / 2);
         await wc.executeJavaScript(
-          `document.querySelector('${selector}').nextElementSibling.dispatchEvent(new PointerEvent('pointermove',{pointerId:window.testPointer,clientX:${halfway},buttons:1,bubbles:true}))`,
+          `document.querySelector('${selector}').parentElement.querySelector(':scope > .sidebarDivider').dispatchEvent(new PointerEvent('pointermove',{pointerId:window.testPointer,clientX:${halfway},buttons:1,bubbles:true}))`,
         );
         await settle();
         if (
@@ -273,7 +273,7 @@ app.on("browser-window-created", (_, win) => {
           )) !==
           current + halfway - x
         )
-          throw Error("Sidebar did not track pointer");
+          throw Error("Divider did not track pointer");
         wc.sendInputEvent({
           type: "mouseUp",
           x: end,
@@ -289,8 +289,8 @@ app.on("browser-window-created", (_, win) => {
           throw Error(selector + " drag failed " + actual + " vs " + width);
       };
       const tree = "main:not([hidden]) .commandTree";
-      await dragSidebar("aside", 268);
-      await dragSidebar(tree, 252);
+      await dragDivider("aside", 268);
+      await dragDivider(tree, 252);
       const size = win.getSize();
       await wc.executeJavaScript(
         'document.querySelector("aside + .sidebarDivider").dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))',
@@ -316,11 +316,28 @@ app.on("browser-window-created", (_, win) => {
         )) !== 212
       )
         throw Error("Sidebar reset failed");
-      await dragSidebar("aside", 268);
+      await dragDivider("aside", 268);
       await wc.executeJavaScript(
         `document.querySelector('main:not([hidden]) [role=tab][id$="-tab-1"]').click()`,
       );
       await settle();
+      const left = "main:not([hidden]) .panels > .pane:first-child";
+      const full = await wc.executeJavaScript(
+        `document.querySelector('${left}').parentElement.clientWidth`,
+      );
+      const targetWidth = Math.round(full * 0.55);
+      await dragDivider(left, targetWidth);
+      await wc.executeJavaScript(`(async()=>{
+        const active=s=>document.querySelector('main:not([hidden]) '+s)
+        const tick=()=>new Promise(r=>setTimeout(r,150))
+        active('[title="Две панели"]').click()
+        await tick()
+        if(active('.panels .sidebarDivider')||active('.pane').offsetWidth!==${full})throw Error("Single pane did not fill explorer")
+        active('[title="Две панели"]').click()
+        await tick()
+        if(active('.pane').offsetWidth!==${targetWidth})throw Error("Explorer split lost on toggle")
+      })()`);
+      console.log("Explorer divider drag and toggle passed");
       console.log("Sidebar drag, minimum workspace and reset passed");
       process.env.PATH = tmp + "/mock:" + process.env.PATH;
       await wc.executeJavaScript(`(async()=>{

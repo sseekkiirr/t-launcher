@@ -468,6 +468,7 @@ footer {
   padding: 14px 24px;
 }
 .panels {
+  position: relative;
   height: 100%;
   gap: 0;
   align-items: stretch;
@@ -842,6 +843,7 @@ body {
   border-radius: 3px 3px 0 0;
 }
 .panels > .pane:first-child:not(:only-child) {
+  flex: 0 0 var(--pane-width, 50%);
   padding-right: 16px;
 }
 .panels > .pane + .pane {

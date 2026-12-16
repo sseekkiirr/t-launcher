@@ -1,4 +1,7 @@
-import ResizableSidebar, { commandWidthKey } from "./ResizableSidebar.jsx";
+import ResizableSidebar, {
+  commandWidthKey,
+  ExplorerPanels,
+} from "./ResizableSidebar.jsx";
 import "./Transfers.jsx";
 import Collections, {
   GroupPreferences,
@@ -447,6 +450,13 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
         ? initialLayout.terminalMode
         : "normal",
     ),
+    [explorerSplit, resizeSplit] = use(
+      initialLayout.explorerSplit > 0 &&
+        initialLayout.explorerSplit < 1 &&
+        Number.isFinite(initialLayout.explorerSplit)
+        ? initialLayout.explorerSplit
+        : 0.5,
+    ),
     [exploring, explore] = use(initialLayout.exploring === true),
     [revision, bump] = use(0),
     [q, search] = use(""),
@@ -476,6 +486,7 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
         commandGroup: selection,
         height,
         exploring,
+        explorerSplit,
         mode,
         panels: locations.map(({ local, folder }) => ({ local, folder })),
       }),
@@ -487,6 +498,7 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
     terminalMode,
     height,
     exploring,
+    explorerSplit,
     mode,
     locations,
   ]);
@@ -779,7 +791,11 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
         aria-labelledby={p.id + "-tab-1"}
         hidden={expanded || !exploring}
       >
-        <div className="panels">
+        <ExplorerPanels
+          split={explorerSplit}
+          resizeSplit={resizeSplit}
+          dual={mode === 2}
+        >
           {locations.slice(0, mode).map(({ local, folder, deferred }, i) => (
             <Pane
               key={i + "-" + local}
@@ -802,7 +818,7 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
               refresh={() => bump((n) => n + 1)}
             />
           ))}
-        </div>
+        </ExplorerPanels>
       </div>
       <footer
         style={
@@ -1343,7 +1359,7 @@ function App({ initial }) {
                   Запоминать вид проекта после перезапуска
                   <small>
                     Режим и высоту терминала, выбранную вкладку и группу команд,
-                    число панелей, их расположение и папки.
+                    ширину и число панелей проводника, их расположение и папки.
                   </small>
                 </label>
                 <label>
