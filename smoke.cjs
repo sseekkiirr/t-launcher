@@ -73,7 +73,7 @@ app.on("browser-window-created", (_, win) => {
  el.dispatchEvent(new Event('input',{bubbles:true}))
  await tick()
  }
- click('.new')
+ click('aside [title="Создать проект"]')
  await tick()
  await type(document.querySelector('form input'),'Demo')
  await type(document.querySelector('form input[list=groups]'),'Work')
@@ -97,7 +97,7 @@ app.on("browser-window-created", (_, win) => {
    const handle=start.querySelector('.sortGrip')
    const rect=end.getBoundingClientRect()
    const clientX=after?rect.right-2:rect.left+2
-   const clientY=after?rect.bottom-2:rect.top+2
+   const clientY=after==="inside"?rect.top+rect.height/2:after?rect.bottom-2:rect.top+2
    for(const [event,target] of [['dragstart',handle],['dragover',end],['drop',end],['dragend',handle]]){
      target.dispatchEvent(new DragEvent(event,{bubbles:true,cancelable:true,dataTransfer,clientX,clientY}))
    }
@@ -105,11 +105,11 @@ app.on("browser-window-created", (_, win) => {
  }
  for(const commands of [true,false]){
    const root=commands?'main:not([hidden]) section':'aside'
-   const rows=label=>[...document.querySelector(root+' summary[title="'+label+'"]').parentNode.querySelectorAll(commands?'article':'button')]
+   const rows=label=>commands?[...document.querySelectorAll(root+' article')].filter(el=>el.dataset.group===label):[...document.querySelector(root+' summary[title="'+label+'"]').parentNode.querySelectorAll(':scope > button')]
    const header=label=>document.querySelector(root+' summary[title="'+label+'"]')
    const first=commands?'Demo group':'Work'
    for(const name of ['Keep','Move']){
-     click(commands?'main:not([hidden]) .commandTools .primary':'.new')
+     click(commands?'main:not([hidden]) .commandTools .primary':'aside [title="Создать проект"]')
      await tick()
      await type(document.querySelector('form input'),name)
      await type(document.querySelector('form input[list=groups]'),'Second')
@@ -130,7 +130,7 @@ app.on("browser-window-created", (_, win) => {
      await tick()
      click('.newGroup .primary')
      await tick()
-     if(rows(name).length||!header(name).parentNode.querySelector('.emptyGroup'))throw Error("Empty group not created "+name)
+     if(rows(name).length||header(name).querySelector('.count').textContent!=='0')throw Error("Empty group not created "+name)
    }
    await addEmpty('Empty')
    if(commands)await addEmpty('Empty shared',true)
@@ -138,15 +138,35 @@ app.on("browser-window-created", (_, win) => {
    if(rows('Empty').length!==1||rows('Second').length)throw Error('Drop into empty group failed')
    await sort(rows('Empty')[0],header('Second'))
    if(rows('Empty').length||rows('Second').length!==1)throw Error('Last item move failed')
+   header(first).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))
+   await tick()
+   ;[...document.querySelectorAll('dialog.menu button')].find(el=>el.textContent==='Создать подгруппу').click()
+   await tick()
+   await type(document.querySelector('.newGroup [name=groupName]'),'Child')
+   click('.newGroup .primary')
+   await tick()
+   if(!header(first).parentNode.contains(header('Child')))throw Error("Child creation failed")
+   await sort(header('Empty'),header('Child'),'inside')
+   await sort(header(first),header('Empty'),'inside')
+   if(!header('Child').parentNode.contains(header('Empty'))||!header(first).parentNode.contains(header('Child')))throw Error("Move or cycle guard failed")
    const folded=commands?first:'Second'
-   header(folded).click()
+   if(commands)header(first).querySelector('.branchToggle').click()
+   else header(folded).click()
    await tick()
    await sort(header(first),header('Second'),true)
    if(header(folded).parentNode.open)throw Error('Collapsed group opened on reorder '+root)
    if(document.querySelector(root+' summary').title!=='Second')throw Error('Move group '+root)
    if(commands){
-     await sort(document.querySelector(root+' article'),header(first))
+     const shared=document.querySelector(root+' article')
+     await sort(shared,rows(first)[0])
+     if(rows(first).length!==2)throw Error('Card ordering changed membership')
+     await sort(shared,header(first))
      if(rows(first).length!==2)throw Error('Moved shared command to private group')
+     header(first).click()
+     await tick()
+     if(document.querySelectorAll(root+' article').length!==2||rows(first).length!==2)throw Error('Command tree selection failed')
+     click(root+' .commandTree > button')
+     await tick()
      const search=document.querySelector('main:not([hidden]) .search input')
      await type(search,'Keep')
      await type(search,'')

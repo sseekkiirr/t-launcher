@@ -52,18 +52,20 @@ app.on("browser-window-created", (_, win) => {
  await tick()
  if(!active('section:not([hidden])')||active('footer').style.height!=="260px")throw Error("Disabled layout restored")
  for(const summary of [document.querySelector('aside summary[title="Empty"]'),active('section summary[title="Empty"]'),active('section summary[title="Empty shared"]')]){
-   if(!summary?.parentNode.querySelector('.emptyGroup')||summary.parentNode.style.getPropertyValue('--accent')!=='#62dbc8') throw Error('Empty group not restored')
+   if(summary?.querySelector('.count').textContent!=='0'||summary.parentNode.style.getPropertyValue('--accent')!=='#62dbc8') throw Error('Empty group not restored')
  }
  const projectGroup=document.querySelector('aside summary[title="Work"]').parentNode
  const commandGroup=active('section summary[title="Demo group"]').parentNode
  if(document.querySelector('aside summary').title!=='Second'||active('section summary').title!=='Second')throw Error('Group order lost')
  if(!projectGroup.open||commandGroup.open||document.querySelector('aside summary[title="Second"]').parentNode.open||!active('section summary[title="Second"]').parentNode.open)throw Error('Group expansion state lost')
+ for(const container of [projectGroup,commandGroup])if(!container.querySelector('summary[title="Child"]').parentNode.querySelector('summary[title="Empty"]'))throw Error("Nesting lost")
+ commandGroup.querySelector('.branchToggle').click()
  commandGroup.querySelector('summary').click()
  await tick()
  if(!commandGroup.open)throw Error('Cannot reopen restored group')
- if(!projectGroup.querySelector('button').textContent.includes('Move')||!commandGroup.querySelector('article').textContent.includes('Move'))throw Error('Item order lost')
+ if(!projectGroup.querySelector('button').textContent.includes('Move')||!active('section article').textContent.includes('Move'))throw Error('Item order lost')
  if(projectGroup.style.getPropertyValue('--accent')!=='#88c7ff'||commandGroup.style.getPropertyValue('--accent')!=='#a5dc83')throw Error('Group colors lost')
- if(!commandGroup.querySelector('.commandLine [title="Вставить"]')||!commandGroup.querySelector('.commandLine .run'))throw Error('Command actions missing')
+ if(!active('section .commandLine [title="Вставить"]')||!active('section .commandLine .run'))throw Error('Command actions missing')
  if(document.querySelector(".queueBar select").value!=="1")throw Error("Queue limit lost")
  const row=document.querySelector(".transfer.paused")
  if(!row||row.querySelector("progress").value<=0)throw Error("Missing restored job")
@@ -106,7 +108,8 @@ app.on("browser-window-created", (_, win) => {
             action.click()
             await tick()
           }
-          group(old).click()
+          if(kind==="cards") group(old).querySelector(".branchToggle").click()
+          else group(old).click()
           await tick()
           await menu(old,"Переименовать группу")
           const form=document.querySelector("dialog form")
@@ -128,6 +131,7 @@ app.on("browser-window-created", (_, win) => {
           document.querySelector("dialog form .danger").click()
           await tick()
           const after=await window.bridge.call("init")
+          if(!group("Child")||!group("Child").parentNode.contains(group("Empty")))throw Error("Subgroups lost on delete")
           if(group("Renamed")||after[kind].length!==before[kind].length||rows.some(row=>!after[kind].some(item=>item.id===row.id&&!item.group&&item.pid===row.pid&&item.code===row.code)))throw Error("Group removal lost items "+kind)
           if(!terminal||terminal!==document.querySelector("main:not([hidden]) .xterm"))throw Error("Terminal replaced")
           for(const name of kind==="cards"?["Second","Shared group","Empty","Empty shared"]:["Second","Empty"]){

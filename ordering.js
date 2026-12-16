@@ -21,18 +21,34 @@ export function collections(items, definitions) {
   return groups;
 }
 
+// A parent is a scoped group key. A group may never become its own ancestor.
+export function canParent(definitions, source, parent) {
+  const seen = new Set([source.key]);
+  while (parent) {
+    if (seen.has(parent)) return false;
+    seen.add(parent);
+    const group = definitions.find((g) => groupKey(g) === parent);
+    if (!group || (group.pid || "") !== source.pid) return false;
+    parent = group.parent;
+  }
+  return true;
+}
+
 // Move in the full list, even when search or a project filter hides siblings.
 export function reorder(items, definitions, source, target, after) {
   if (source.whole) {
     const groups = [...definitions];
-    const index = groups.findIndex((group) => groupKey(group) === source.key);
+    const index = groups.findIndex((g) => groupKey(g) === source.key);
     if (index < 0 || source.key === target.key) return;
     const [moving] = groups.splice(index, 1);
-    const destination = groups.findIndex(
-      (group) => groupKey(group) === target.key,
-    );
-    if (destination < 0) return;
-    groups.splice(destination + Number(after), 0, moving);
+    const destination = groups.findIndex((g) => groupKey(g) === target.key);
+    if (target.key && destination < 0) return;
+    const parent = target.inside ? target.key : groups[destination]?.parent;
+    if (!canParent(definitions, source, parent)) return;
+    const position = target.inside
+      ? groups.length
+      : destination + Number(after);
+    groups.splice(position, 0, { ...moving, parent: parent || undefined });
     return { items, groups };
   }
   const item = items.find((row) => row.id === source.id);

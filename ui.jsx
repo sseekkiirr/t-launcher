@@ -534,24 +534,15 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
     (!c.pid || c.pid === p.id) &&
     (filter === "Все" || Boolean(c.pid) === (filter === "Проект"));
   const available = definitions.filter(inScope);
-  const groups = [...new Set(available.map((c) => c.group))];
-  const group = groups.includes(selected) ? selected : "";
+  const selectedGroup = available.find((g) => groupKey(g) === selected);
+  const selection = selectedGroup || selected === "ungrouped" ? selected : "";
   const shown = cards.filter(
     (c) =>
       inScope(c) &&
-      (!group || group === c.group) &&
       [c.name, c.desc, c.code, c.group]
         .join(" ")
         .toLowerCase()
         .includes(q.toLowerCase()),
-  );
-  const matches = new Set(shown.map(groupKey));
-  const visibleGroups = available.filter(
-    (g) =>
-      (!group || g.group === group) &&
-      (!q ||
-        matches.has(groupKey(g)) ||
-        g.group.toLowerCase().includes(q.toLowerCase())),
   );
   return (
     <main hidden={!active}>
@@ -655,9 +646,13 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
             className="primary"
             onClick={() =>
               edit({
-                pid: filter === "Общие" ? "" : p.id,
+                pid: selectedGroup
+                  ? selectedGroup.pid || ""
+                  : filter === "Общие"
+                    ? ""
+                    : p.id,
                 icon: "Shell",
-                group,
+                group: selectedGroup?.group,
               })
             }
           >
@@ -678,6 +673,7 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
         )}
       </div>
       <section
+        className="commandSection"
         role="tabpanel"
         id={p.id + "-panel-0"}
         aria-labelledby={p.id + "-tab-0"}
@@ -693,22 +689,13 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
               {f}
             </button>
           ))}
-          {groups.length > 0 && (
-            <select
-              aria-label="Группа команд"
-              value={group}
-              onChange={(e) => setGroup(e.target.value)}
-            >
-              <option value="">Все группы</option>
-              {groups.map((g) => (
-                <option key={g}>{g}</option>
-              ))}
-            </select>
-          )}
         </div>
         <Collections
           items={shown}
-          definitions={visibleGroups}
+          definitions={available}
+          newGroup={newGroup}
+          selected={selection}
+          select={setGroup}
           commands
           move={move}
           onRename={(before, after) => {
@@ -718,7 +705,7 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
           {(c, grip, drop) => {
             const Icon = icons[c.icon];
             return (
-              <article key={c.id} {...drop}>
+              <article key={c.id} data-group={c.group || ""} {...drop}>
                 <div className="row">
                   {grip}
                   <b className={"badge " + c.icon}>
@@ -754,7 +741,6 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
             );
           }}
         </Collections>
-        {!shown.length && !visibleGroups.length && <p>Здесь пока нет команд</p>}
       </section>
       <div
         className="explorer"
@@ -916,7 +902,7 @@ function NewGroup({ draft, projectId, groups, close, save }) {
           e.preventDefault();
           const group = e.currentTarget.elements.groupName.value.trim();
           if (!group) return setError("Введите название группы.");
-          const item = { group, pid, groupColor: color };
+          const item = { group, pid, groupColor: color, parent: draft.parent };
           if (groups.some((g) => groupKey(g) === groupKey(item)))
             return setError("Группа с таким названием уже есть.");
           setBusy(true);
@@ -930,7 +916,14 @@ function NewGroup({ draft, projectId, groups, close, save }) {
           }
         }}
       >
-        <h2>{commands ? "Новая группа команд" : "Новая группа проектов"}</h2>
+        <h2>
+          {draft.parent
+            ? "Новая подгруппа"
+            : commands
+              ? "Новая группа команд"
+              : "Новая группа проектов"}
+        </h2>
+        {draft.parent && <small>В группе «{draft.parentName}»</small>}
         <label>
           Название
           <input
@@ -944,7 +937,7 @@ function NewGroup({ draft, projectId, groups, close, save }) {
           Цвет группы
           <GroupColors value={color} onChange={setColor} />
         </div>
-        {commands && (
+        {commands && !draft.parent && (
           <label>
             <input
               type="checkbox"
@@ -1144,6 +1137,7 @@ function App({ initial }) {
         <Collections
           items={projects}
           definitions={catalog.projects}
+          newGroup={newGroup}
           move={move}
         >
           {(p, grip, drop) => (
@@ -1159,13 +1153,6 @@ function App({ initial }) {
             </button>
           )}
         </Collections>
-        <button
-          className="new"
-          onClick={() => edit({ project: true, folder: "~" })}
-        >
-          <Plus />
-          Новый проект
-        </button>
       </aside>
       {projects
         .filter((p) => opened.includes(p.id))

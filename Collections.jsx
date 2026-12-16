@@ -1,6 +1,14 @@
 import React, { useRef, useState } from "react";
-import { GripVertical, Pencil, Palette, Trash2, Plus } from "lucide-react";
-import { collections, groupKey } from "./ordering.js";
+import {
+  FolderPlus,
+  ChevronRight,
+  GripVertical,
+  Pencil,
+  Palette,
+  Trash2,
+  Plus,
+} from "lucide-react";
+import { collections, groupKey, canParent } from "./ordering.js";
 
 export const colors = {
   Фиолетовый: "#bda6ff",
@@ -79,7 +87,7 @@ function GroupMenu({ menu, items, close, apply, create }) {
         context
           ? {
               left: Math.max(6, Math.min(x, innerWidth - 246)),
-              top: Math.max(6, Math.min(y, innerHeight - 190)),
+              top: Math.max(6, Math.min(y, innerHeight - 236)),
             }
           : undefined
       }
@@ -102,6 +110,15 @@ function GroupMenu({ menu, items, close, apply, create }) {
           >
             <Plus />
             {kind === "projects" ? "Создать проект" : "Создать команду"}
+          </button>
+          <button
+            onClick={() => {
+              close();
+              menu.subgroup();
+            }}
+          >
+            <FolderPlus />
+            Создать подгруппу
           </button>
           <button onClick={() => choose("rename")}>
             <Pencil />
@@ -156,6 +173,7 @@ function GroupMenu({ menu, items, close, apply, create }) {
                 </div>
               ) : (
                 <p>
+                  Подгруппы перейдут на уровень выше.{" "}
                   {kind === "projects"
                     ? "Все проекты останутся в списке без группы. Их команды и открытые вкладки сохранятся."
                     : "Все команды останутся в списке без группы. Их доступность в проектах сохранится."}
@@ -208,7 +226,13 @@ export function GroupPreferences({
   const [menu, openMenu] = useState(null);
   async function apply(items, updated) {
     const { kind, first, onRename } = menu;
-    await saveGroups(kind, items, first, updated);
+    const parent = updated.group ? groupKey(updated) : first.parent;
+    await saveGroups(
+      kind,
+      items.map((g) => (g.parent === groupKey(first) ? { ...g, parent } : g)),
+      first,
+      updated,
+    );
     if (first.group !== updated.group) {
       const before = kind + ":" + groupKey(first);
       const after = kind + ":" + groupKey(updated);
@@ -217,7 +241,7 @@ export function GroupPreferences({
         if (next.delete(before) && updated.group) next.add(after);
         return next;
       });
-      onRename?.(first.group, updated.group);
+      onRename?.(groupKey(first), groupKey(updated));
     }
     openMenu(null);
   }
@@ -262,18 +286,19 @@ export function GroupPreferences({
 export default function Collections({
   items,
   definitions,
+  newGroup,
+  selected,
+  select,
   commands = false,
   onRename,
   move,
   children,
 }) {
   const { collapsed, toggle, openMenu } = React.useContext(GroupState);
-  const metadata = new Map(
-    definitions.map((group) => [groupKey(group), group]),
-  );
+
   const source = useRef(null);
   const highlighted = useRef(null);
-  const [canUngroup, showUngroup] = useState(false);
+  const [dragKind, setDragKind] = useState("");
   function clear() {
     if (highlighted.current) delete highlighted.current.dataset.insert;
     highlighted.current = null;
@@ -281,7 +306,7 @@ export default function Collections({
   function finish() {
     clear();
     source.current = null;
-    showUngroup(false);
+    setDragKind("");
   }
   function grip(row) {
     const label = row.whole
@@ -310,7 +335,7 @@ export default function Collections({
             12,
             12,
           );
-          showUngroup(!row.whole && !!row.key);
+          setDragKind(row.whole ? "group" : row.key ? "item" : "");
         }}
         onDragEnd={finish}
       >
@@ -321,40 +346,55 @@ export default function Collections({
   function target(row) {
     function handle(e) {
       const from = source.current;
-      if (!from || (from.whole && row.id)) return;
+      if (!from) return;
       e.stopPropagation();
       clear();
-      if (
-        from.whole
-          ? !row.whole || from.key === row.key
-          : from.id === row.id || (row.key && from.pid !== row.pid)
+      const el = e.currentTarget;
+      const rect = el.getBoundingClientRect();
+      const horizontal = commands && !!row.id;
+      const ratio = horizontal
+        ? (e.clientX - rect.left) / rect.width
+        : (e.clientY - rect.top) / rect.height;
+      const after = ratio > 0.5;
+      const inside =
+        !row.id &&
+        (!from.whole || !row.key || (ratio >= 0.25 && ratio <= 0.75));
+      if (from.whole) {
+        if (
+          !row.whole ||
+          from.key === row.key ||
+          !canParent(definitions, from, inside ? row.key : row.parent)
+        )
+          return;
+      } else if (
+        from.id === row.id ||
+        (!row.id && row.key && from.pid !== row.pid)
       )
         return;
       e.preventDefault();
-      const el = e.currentTarget;
-      const header = from.whole && e.target.closest("summary");
-      const rect = (header || el).getBoundingClientRect();
-      const horizontal = commands && !!row.id;
-      const after = horizontal
-        ? e.clientX > rect.left + rect.width / 2
-        : e.clientY > rect.top + rect.height / 2;
       if (e.type === "drop") {
         finish();
-        move(commands ? "cards" : "projects", from, row, after);
+        // Cards share one grid. Only dropping onto the tree changes membership.
+        const key = commands && row.id ? from.key : row.key;
+        move(
+          commands ? "cards" : "projects",
+          from,
+          { ...row, key, inside },
+          after,
+        );
         return;
       }
       e.dataTransfer.dropEffect = "move";
       highlighted.current = el;
-      el.dataset.insert =
-        !from.whole && !row.id
-          ? "inside"
-          : horizontal
-            ? after
-              ? "right"
-              : "left"
-            : after
-              ? "bottom"
-              : "top";
+      el.dataset.insert = inside
+        ? "inside"
+        : horizontal
+          ? after
+            ? "right"
+            : "left"
+          : after
+            ? "bottom"
+            : "top";
     }
     return {
       onDragOver: handle,
@@ -368,62 +408,145 @@ export default function Collections({
       },
     };
   }
-  return (
-    <>
-      {[...collections(items, definitions)].map(([key, rows]) => {
-        const first = metadata.get(key) || rows[0];
-        const group = { key, pid: first.pid || "", whole: true };
-        const content = rows.map((item) => {
-          const row = { key, id: item.id, pid: item.pid || "" };
-          return children(item, grip(row), target(row));
-        });
-        const body = commands ? <div className="grid">{content}</div> : content;
-        if (!key) return <React.Fragment key={key}>{body}</React.Fragment>;
-        const id = (commands ? "cards:" : "projects:") + key;
-        return (
-          <details
-            key={key}
-            className="collection"
-            open={!collapsed.has(id)}
-            style={{ "--accent": first.groupColor || "#bda6ff" }}
-            {...target(group)}
-          >
-            <summary
-              title={first.group}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                openMenu({
-                  kind: commands ? "cards" : "projects",
-                  first,
-                  x: e.clientX,
-                  y: e.clientY,
-                  onRename,
-                });
-              }}
-              onClick={(e) => {
-                e.preventDefault();
-                toggle(id);
-              }}
-            >
-              {grip(group)}
-              {first.group}
-              {commands && !first.pid && " · Общие"} <span>{rows.length}</span>
-            </summary>
-            {rows.length ? (
-              body
+  const buckets = collections(items, definitions);
+  const branches = new Map();
+  for (const entry of definitions) {
+    const parent = entry.parent || "";
+    if (!branches.has(parent)) branches.set(parent, []);
+    branches.get(parent).push(entry);
+  }
+  function renderItem(item) {
+    const row = { key: groupKey(item), id: item.id, pid: item.pid || "" };
+    return children(item, grip(row), target(row));
+  }
+  function renderGroup(first) {
+    const key = groupKey(first);
+    const group = {
+      key,
+      pid: first.pid || "",
+      whole: true,
+      parent: first.parent,
+    };
+    const rows = buckets.get(key);
+    const nested = branches.get(key) || [];
+    const kind = commands ? "cards" : "projects";
+    const id = kind + ":" + key;
+    const closed = collapsed.has(id);
+    return (
+      <details
+        key={key}
+        className="collection"
+        open={!closed}
+        style={{ "--accent": first.groupColor || colors.Фиолетовый }}
+      >
+        <summary
+          title={first.group}
+          aria-current={commands && selected === key ? "true" : undefined}
+          {...target(group)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            openMenu({
+              kind,
+              first,
+              x: e.clientX,
+              y: e.clientY,
+              onRename,
+              subgroup: () =>
+                newGroup({
+                  kind,
+                  parent: key,
+                  parentName: first.group,
+                  pid: first.pid,
+                  created: () => {
+                    if (closed) toggle(id);
+                  },
+                }),
+            });
+          }}
+          onClick={(e) => {
+            e.preventDefault();
+            if (commands) select(key);
+            else toggle(id);
+          }}
+        >
+          {commands &&
+            (nested.length ? (
+              <button
+                className="branchToggle"
+                title={closed ? "Развернуть" : "Свернуть"}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  toggle(id);
+                }}
+              >
+                <ChevronRight />
+              </button>
             ) : (
-              <div className="emptyGroup">
-                Перетащите сюда {commands ? "команду" : "проект"}
-              </div>
-            )}
-          </details>
-        );
-      })}
-      {canUngroup && (
-        <div className="ungroup" {...target({ key: "" })}>
-          Без группы
-        </div>
+              <i className="leaf" />
+            ))}
+          {grip(group)}
+          <strong>
+            {first.group}
+            {commands && !first.pid && " · Общие"}
+          </strong>
+          <span className="count">{rows.length}</span>
+        </summary>
+        {!commands && rows.map(renderItem)}
+        {!!nested.length && (
+          <div className="branches">{nested.map(renderGroup)}</div>
+        )}
+        {!commands && !nested.length && !rows.length && (
+          <div className="emptyGroup" {...target(group)}>
+            Перетащите сюда проект
+          </div>
+        )}
+      </details>
+    );
+  }
+  const tree = (branches.get("") || []).map(renderGroup);
+  const root = dragKind === "group" && (
+    <div className="ungroup" {...target({ key: "", whole: true })}>
+      На верхний уровень
+    </div>
+  );
+  if (!commands)
+    return (
+      <>
+        {buckets.get("")?.map(renderItem)}
+        {tree}
+        {root}
+        {dragKind === "item" && (
+          <div className="ungroup" {...target({ key: "" })}>
+            Без группы
+          </div>
+        )}
+      </>
+    );
+  const chosen = selected === "ungrouped" ? "" : selected;
+  const visible = selected ? buckets.get(chosen) || [] : items;
+  return (
+    <div className="commandBrowser">
+      {definitions.length > 0 && (
+        <nav className="commandTree" aria-label="Группы команд">
+          <button className={!selected ? "on" : ""} onClick={() => select("")}>
+            Все команды
+          </button>
+          <button
+            className={selected === "ungrouped" ? "on" : ""}
+            onClick={() => select("ungrouped")}
+            {...target({ key: "" })}
+          >
+            Без группы
+          </button>
+          {tree}
+          {root}
+        </nav>
       )}
-    </>
+      <div className="commandResults">
+        <div className="grid">{visible.map(renderItem)}</div>
+        {!visible.length && <p>Здесь пока нет команд</p>}
+      </div>
+    </div>
   );
 }
