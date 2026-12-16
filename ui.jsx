@@ -306,7 +306,17 @@ function Pane({ p, start, openPath, revision, refresh, local, toggle }) {
     </div>
   );
 }
+const layoutKey = (id) => "workspace:" + id;
+function readLayout(p) {
+  if (!p.rememberLayout) return {};
+  try {
+    return JSON.parse(localStorage.getItem(layoutKey(p.id))) || {};
+  } catch {
+    return {};
+  }
+}
 function Workspace({ p, cards, edit, active }) {
+  const [initialLayout] = use(() => readLayout(p));
   const paths = useRef({});
   const [states, updateStates] = use({});
   function setStatus(id, phase) {
@@ -322,13 +332,32 @@ function Workspace({ p, cards, edit, active }) {
   const [locations, locate] = use([false, true]);
   const [tabs, setTabs] = use(() => [uid()]),
     [tab, select] = use(tabs[0]),
-    [mode, panes] = use(0),
-    [terminalMode, setTerminalMode] = use("normal"),
-    [exploring, explore] = use(false),
+    [mode, panes] = use(initialLayout.exploring && !p.host ? 1 : 0),
+    [terminalMode, setTerminalMode] = use(
+      ["collapsed", "expanded"].includes(initialLayout.terminalMode)
+        ? initialLayout.terminalMode
+        : "normal",
+    ),
+    [exploring, explore] = use(initialLayout.exploring === true),
     [revision, bump] = use(0),
     [q, search] = use(""),
     [filter, choose] = use("Все"),
-    [height, size] = use(260);
+    [height, size] = use(
+      Number.isFinite(initialLayout.height)
+        ? Math.max(130, initialLayout.height)
+        : 260,
+    );
+  useEffect(() => {
+    const key = layoutKey(p.id);
+    if (!p.rememberLayout) {
+      localStorage.removeItem(key);
+      return;
+    }
+    localStorage.setItem(
+      key,
+      JSON.stringify({ terminalMode, height, exploring }),
+    );
+  }, [p.id, p.rememberLayout, terminalMode, height, exploring]);
   const expanded = terminalMode === "expanded";
   const collapsed = terminalMode === "collapsed";
   function revealTerminal() {
@@ -606,6 +635,13 @@ function Workspace({ p, cards, edit, active }) {
         hidden={expanded || !exploring}
       >
         <div className="panels">
+          {exploring && !mode && p.host && (
+            <div className="sshIdle">
+              <button className="primary" onClick={() => panes(1)}>
+                Открыть файлы по SSH · {p.host}
+              </button>
+            </div>
+          )}
           {Array.from({ length: mode }, (_, i) => (
             <Pane
               key={i + "-" + locations[i]}
@@ -789,6 +825,7 @@ function App({ initial }) {
       { id: item.id, value: password },
       clear ? item.id : null,
     );
+    if (remove && project) localStorage.removeItem(layoutKey(item.id));
     set(saved);
     edit(null);
     if (project) activate(remove ? saved.projects[0].id : item.id);
@@ -836,7 +873,13 @@ function App({ initial }) {
         .filter((p) => opened.includes(p.id))
         .map((p) => (
           <Workspace
-            key={JSON.stringify([p.id, p.host, p.folder, p.key, p.port])}
+            key={JSON.stringify([
+              p.id,
+              p.host || "",
+              p.folder || "~",
+              p.key || "",
+              p.port || "",
+            ])}
             p={p}
             cards={cards}
             active={p.id === id}
@@ -934,6 +977,20 @@ function App({ initial }) {
                       </button>
                     )}
                   </div>
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    name="rememberLayout"
+                    checked={!!form.rememberLayout}
+                    onChange={(e) =>
+                      edit({ ...form, rememberLayout: e.target.checked })
+                    }
+                  />{" "}
+                  Запоминать вид проекта после перезапуска
+                  <small>
+                    Режим и высоту терминала, вкладку «Команды» или «Проводник».
+                  </small>
                 </label>
                 <label>
                   Пароль sudo
