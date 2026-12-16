@@ -1,3 +1,8 @@
+import {
+  ShortcutProvider,
+  useShortcutTitle,
+  useWorkspaceShortcuts,
+} from "./Shortcuts.jsx";
 import ResizableSidebar, {
   clearCommandSidebar,
   useSidebar,
@@ -39,6 +44,7 @@ import {
   Terminal as Shell,
   Plus,
   Settings,
+  SlidersHorizontal,
   Play,
   Pencil,
   ClipboardPaste,
@@ -516,6 +522,23 @@ function Workspace({
   ]);
   const expanded = terminalMode === "expanded";
   const collapsed = terminalMode === "collapsed";
+  const shortcutTitle = useShortcutTitle();
+  function toggleCollapse() {
+    setTerminalMode(collapsed ? "normal" : "collapsed");
+  }
+  function toggleExpand() {
+    setTerminalMode(expanded ? "normal" : "expanded");
+    terms.get(tab)?.focus();
+  }
+  const openSettings = useWorkspaceShortcuts(active, {
+    projects: projectSidebar.toggle,
+    commands:
+      available.length && !exploring && !expanded
+        ? commandSidebar.toggle
+        : null,
+    collapse: toggleCollapse,
+    expand: toggleExpand,
+  });
   function revealTerminal() {
     if (collapsed) setTerminalMode("normal");
   }
@@ -624,6 +647,14 @@ function Workspace({
             {connectButton}
           </>
         )}
+        <button
+          className="appSettings"
+          title={shortcutTitle("settings", "Настройки приложения")}
+          aria-label="Настройки приложения"
+          onClick={openSettings}
+        >
+          <SlidersHorizontal />
+        </button>
         <button
           title="Настройки проекта"
           onClick={() => edit({ project: true, ...p })}
@@ -899,26 +930,27 @@ function Workspace({
           </div>
           <button
             className="terminalCollapse"
-            title={
-              collapsed ? "Восстановить размер терминала" : "Свернуть терминал"
-            }
+            title={shortcutTitle(
+              "collapse",
+              collapsed ? "Восстановить размер терминала" : "Свернуть терминал",
+            )}
             aria-label="Свернуть терминал"
             aria-pressed={collapsed}
-            onClick={() => setTerminalMode(collapsed ? "normal" : "collapsed")}
+            onClick={toggleCollapse}
           >
             {collapsed ? <ChevronUp /> : <ChevronDown />}
           </button>
           <button
             className="terminalExpand"
-            title={
-              expanded ? "Восстановить размер терминала" : "Развернуть терминал"
-            }
+            title={shortcutTitle(
+              "expand",
+              expanded
+                ? "Восстановить размер терминала"
+                : "Развернуть терминал",
+            )}
             aria-label="Развернуть терминал"
             aria-pressed={expanded}
-            onClick={() => {
-              setTerminalMode(expanded ? "normal" : "expanded");
-              terms.get(tab)?.focus();
-            }}
+            onClick={toggleExpand}
           >
             {expanded ? <Minimize2 /> : <Maximize2 />}
           </button>
@@ -1482,5 +1514,9 @@ function App({ initial }) {
   );
 }
 call("init").then((initial) =>
-  createRoot(document.querySelector("#root")).render(<App initial={initial} />),
+  createRoot(document.querySelector("#root")).render(
+    <ShortcutProvider>
+      <App initial={initial} />
+    </ShortcutProvider>,
+  ),
 );

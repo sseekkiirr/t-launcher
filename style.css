@@ -970,3 +970,52 @@ aside .caption {
 aside .caption button {
   padding: 7px;
 }
+.shortcutDialog {
+  width: min(540px, 94vw);
+  background: #20232b;
+  color: inherit;
+  padding: 22px 24px;
+  border: 1px solid #383e4c;
+  border-radius: 16px;
+  box-shadow: 0 18px 70px #0008;
+}
+.shortcutDialog::backdrop {
+  background: #06070bad;
+}
+.shortcutDialog h3 {
+  margin-top: 18px;
+  color: #c5b4ff;
+  font-size: 15px;
+}
+.shortcutDialog p {
+  line-height: 1.55;
+  font-size: 13px;
+  margin: 10px 0 16px;
+}
+.shortcutDialog p:not(.danger) {
+  color: #b6bccd;
+}
+.shortcutRow {
+  border-top: 1px solid #353945;
+  padding: 9px 0;
+  font-size: 13px;
+}
+.shortcutRow button:last-child {
+  padding: 5px;
+}
+.shortcutRow [data-shortcut] {
+  background: #15171e;
+  border: 1px solid #414655;
+  min-width: 106px;
+  font-size: 14px;
+  color: #edeafa;
+  padding: 7px 10px;
+}
+.shortcutRow [data-shortcut]:hover,
+.shortcutRow .recording {
+  border-color: #b39aff;
+  color: #c9b9ff;
+}
+.shortcutActions {
+  margin-top: 20px;
+}

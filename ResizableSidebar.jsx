@@ -1,3 +1,4 @@
+import { useShortcutTitle } from "./Shortcuts.jsx";
 import React, { useLayoutEffect, useRef, useState } from "react";
 
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
@@ -25,11 +26,12 @@ export function useSidebar(projectId) {
 
 export function SidebarToggle({ sidebar, label }) {
   const { id, collapsed, toggle } = sidebar;
+  const shortcutTitle = useShortcutTitle();
   const title = (collapsed ? "Развернуть " : "Свернуть ") + label;
   return (
     <button
       className="sidebarToggle"
-      title={title}
+      title={shortcutTitle(sidebar.commands ? "commands" : "projects", title)}
       aria-label={title}
       aria-controls={id}
       aria-expanded={!collapsed}
