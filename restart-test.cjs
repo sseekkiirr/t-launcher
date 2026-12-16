@@ -85,6 +85,49 @@ app.on("browser-window-created", (_, win) => {
       assert.equal(fs.readFileSync(tmp + "/out/one", "utf8"), "1");
       console.log("Multiple selection, drag reorder and queue restore passed");
       console.log("Restart recovery passed", { saved, retry });
+      await wc.executeJavaScript(`(async()=>{
+        const tick=()=>new Promise(r=>setTimeout(r,120))
+        const before=await window.bridge.call("init")
+        const terminal=document.querySelector("main:not([hidden]) .xterm")
+        for(const kind of ["cards","projects"]){
+          const root=document.querySelector(kind==="cards"?"main:not([hidden]) section":"aside")
+          const old=kind==="cards"?"Demo group":"Work"
+          const group=name=>root.querySelector('summary[title="'+name+'"]')
+          const menu=async(name,index)=>{
+            group(name).dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:innerWidth-1,clientY:innerHeight-1}))
+            await tick()
+            const dialog=document.querySelector("dialog.menu[open]")
+            if(!dialog||dialog.getBoundingClientRect().bottom>innerHeight)throw Error("Group menu outside viewport")
+            dialog.querySelectorAll("button")[index].click()
+            await tick()
+          }
+          group(old).click()
+          await tick()
+          await menu(old,0)
+          const form=document.querySelector("dialog form")
+          form.elements.groupName.value="Second"
+          form.requestSubmit()
+          await tick()
+          if(!form.querySelector('[role=alert]'))throw Error("Duplicate group accepted")
+          form.elements.groupName.value="Renamed"
+          form.requestSubmit()
+          await tick()
+          if(group(old)||!group("Renamed")||group("Renamed").parentNode.open)throw Error("Lost collapsed state on rename "+kind)
+          await menu("Renamed",1)
+          document.querySelector('dialog button[title="Розовый"]').click()
+          await tick()
+          const changed=await window.bridge.call("init")
+          const rows=changed[kind].filter(item=>item.group==="Renamed")
+          if(rows.length!==2||rows.some(item=>item.groupColor!=="#ff99bd"))throw Error("Group color failed "+kind)
+          await menu("Renamed",2)
+          document.querySelector("dialog form .danger").click()
+          await tick()
+          const after=await window.bridge.call("init")
+          if(group("Renamed")||after[kind].length!==before[kind].length||rows.some(row=>!after[kind].some(item=>item.id===row.id&&!item.group&&item.pid===row.pid&&item.code===row.code)))throw Error("Group removal lost items "+kind)
+          if(!terminal||terminal!==document.querySelector("main:not([hidden]) .xterm"))throw Error("Terminal replaced")
+        }
+      })()`);
+      console.log("Project and command group menu tests passed");
       // Only a local shell in the temporary test profile. Never invoke real ssh.
       const folder = tmp + "/dev project's folder";
       fs.mkdirSync(folder);

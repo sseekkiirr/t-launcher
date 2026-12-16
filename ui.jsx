@@ -1,5 +1,9 @@
 import "./Transfers.jsx";
-import Collections, { GroupPreferences } from "./Collections.jsx";
+import Collections, {
+  GroupPreferences,
+  GroupColors,
+  colors,
+} from "./Collections.jsx";
 import { reorder } from "./ordering.js";
 import React, { useState as use, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -335,16 +339,6 @@ function readLayout(p) {
     return {};
   }
 }
-const colors = {
-  Фиолетовый: "#bda6ff",
-  Голубой: "#88c7ff",
-  Бирюзовый: "#62dbc8",
-  Зелёный: "#a5dc83",
-  Жёлтый: "#f5cf76",
-  Оранжевый: "#ffab77",
-  Розовый: "#ff99bd",
-  Серый: "#b5bdcc",
-};
 function GroupField({ items, form, edit }) {
   const names = [...new Set(items.map((x) => x.group).filter(Boolean))];
   const name = form.group?.trim();
@@ -369,17 +363,10 @@ function GroupField({ items, form, edit }) {
       {name && (
         <div className="row palette">
           Цвет группы
-          {Object.entries(colors).map(([label, color]) => (
-            <button
-              type="button"
-              key={color}
-              title={label}
-              aria-label={label}
-              style={{ background: color }}
-              aria-pressed={form.groupColor === color}
-              onClick={() => edit({ ...form, groupColor: color })}
-            />
-          ))}
+          <GroupColors
+            value={form.groupColor}
+            onChange={(color) => edit({ ...form, groupColor: color })}
+          />
         </div>
       )}
     </>
@@ -698,7 +685,14 @@ function Workspace({ p, cards, edit, active, move }) {
             </select>
           )}
         </div>
-        <Collections items={shown} commands move={move}>
+        <Collections
+          items={shown}
+          commands
+          move={move}
+          onRename={(before, after) => {
+            if (selected === before) setGroup(after);
+          }}
+        >
           {(c, grip, drop) => {
             const Icon = icons[c.icon];
             return (
@@ -976,7 +970,13 @@ function App({ initial }) {
   const remote = form?.remote ?? !!form?.host;
   const show = (f) => edit({ ...f, remote: !!f.host });
   return (
-    <GroupPreferences projects={projects} cards={cards}>
+    <GroupPreferences
+      projects={projects}
+      cards={cards}
+      saveGroups={async (kind, items) => {
+        set(await call("update", { projects, cards, [kind]: items }));
+      }}
+    >
       <aside>
         <h2>
           <b className="logo">

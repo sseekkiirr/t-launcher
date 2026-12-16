@@ -822,3 +822,38 @@ aside .collection button:has(.sortGrip) {
 [data-insert="bottom"] {
   box-shadow: 0 3px #bda6ff;
 }
+.groupDialog {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.groupDialog::backdrop {
+  background: #06070bad;
+}
+.groupDialog.menu {
+  margin: 0;
+  width: 240px;
+  padding: 0;
+  box-shadow: 0 12px 40px #0008;
+}
+.groupDialog.menu::backdrop {
+  background: transparent;
+}
+.groupDialog.menu > div {
+  background: #20232b;
+  border: 1px solid #444854;
+  border-radius: 12px;
+  padding: 6px;
+}
+.groupDialog.menu button {
+  width: 100%;
+  justify-content: start;
+  padding: 11px;
+}
+.groupDialog p {
+  margin: 14px 0;
+  line-height: 1.5;
+}
