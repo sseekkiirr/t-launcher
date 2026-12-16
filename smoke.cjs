@@ -76,6 +76,9 @@ app.on("browser-window-created", (_, win) => {
  click('.new')
  await tick()
  await type(document.querySelector('form input'),'Demo')
+ await type(document.querySelector('form input[list=groups]'),'Work')
+ click('.palette [title="Голубой"]')
+ await tick()
  click('form .primary')
  await tick()
  result.push(document.querySelectorAll('main:not([hidden]) article').length)
@@ -83,6 +86,8 @@ app.on("browser-window-created", (_, win) => {
  await tick()
  await type(document.querySelector('form input'),'Demo command')
  await type(document.querySelector('form input[list=groups]'),'Demo group')
+ click('.palette [title="Зелёный"]')
+ await tick()
  await type(document.querySelector('form input[placeholder*=git]'),'pwd')
  click('form .primary')
  await tick()
@@ -111,7 +116,8 @@ app.on("browser-window-created", (_, win) => {
       await wc.executeJavaScript(`(async()=>{
         const {call}=window.bridge
         const db=await call('init')
-        db.projects.push({id:'mock',host:'mock.invalid',name:'Mock',folder:"~/dev project's folder"})
+        localStorage.setItem('workspace:mock',JSON.stringify({exploring:true,mode:2,panels:[{local:true,folder:${JSON.stringify(tmp)}},{local:false,folder:'/remote/test'}]}))
+        db.projects.push({id:'mock',rememberLayout:true,host:'mock.invalid',name:'Mock',folder:"~/dev project's folder"})
         await call('update',db)
         const tmp=${JSON.stringify(tmp)}
         await call('transfer','mock',true,tmp+'/source',tmp,'remote',false)

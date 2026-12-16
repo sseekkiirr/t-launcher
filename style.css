@@ -111,7 +111,8 @@ aside h2 {
   font-weight: 600;
   padding-left: 10px;
 }
-aside > button {
+aside > button,
+aside details > button {
   width: 100%;
   justify-content: start;
   padding: 12px;
@@ -212,17 +213,80 @@ article {
   display: flex;
   flex-direction: column;
   overflow-wrap: anywhere;
+  padding: 10px 12px;
+  gap: 7px;
 }
 article p {
-  margin: 10px 0;
+  margin: 0;
   flex: 1;
   line-height: 1.45;
 }
 article button {
   padding: 8px;
 }
-article .row:last-child button {
+article .badge {
+  padding: 6px;
+}
+.commandLine {
+  margin-top: auto;
+  padding: 4px;
+  background: #13151b;
+  border-radius: 8px;
+  gap: 3px;
+}
+.commandLine button {
+  flex: none;
+  padding: 7px;
+}
+.commandLine pre {
   flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 6px;
+}
+.collection,
+section > .grid {
+  margin-bottom: 14px;
+}
+.collection summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  padding: 7px 10px;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.collection summary span {
+  opacity: 0.75;
+  font-size: 11px;
+  margin-left: 5px;
+}
+.collection .grid {
+  margin-top: 8px;
+}
+aside .collection {
+  margin: 8px 0;
+}
+aside .collection button {
+  padding-left: 20px;
+}
+.palette {
+  font-size: 13px;
+  color: #c6c9d7;
+  gap: 11px;
+  flex-wrap: wrap;
+}
+.palette button {
+  padding: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+}
+.palette button[aria-pressed="true"] {
+  outline: 2px solid white;
+  outline-offset: 2px;
 }
 article .row > svg {
   color: #9298ab;

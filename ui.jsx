@@ -129,7 +129,18 @@ function Console({ id, pid, visible, location, host, status }) {
   return <div className="screen" hidden={!visible} ref={ref} />;
 }
 let drag;
-function Pane({ p, start, openPath, revision, refresh, local, toggle }) {
+function Pane({
+  p,
+  start,
+  deferred,
+  onFolder,
+  openPath,
+  revision,
+  refresh,
+  local,
+  toggle,
+}) {
+  const [waiting, waitForOpen] = use(deferred);
   const endpoint = local ? "" : p.id;
   const [selected, select] = use(new Set());
   const anchor = useRef(null);
@@ -166,6 +177,7 @@ function Pane({ p, start, openPath, revision, refresh, local, toggle }) {
     select(next);
   }
   async function load(folder) {
+    waitForOpen(false);
     const seq = ++serial.current;
     status("Загрузка…");
     try {
@@ -175,6 +187,7 @@ function Pane({ p, start, openPath, revision, refresh, local, toggle }) {
         select(new Set());
         anchor.current = null;
         address(d.path);
+        onFolder(d.path);
         status("");
       }
     } catch (e) {
@@ -182,7 +195,7 @@ function Pane({ p, start, openPath, revision, refresh, local, toggle }) {
     }
   }
   useEffect(() => {
-    load(data.path || start);
+    if (!waiting) load(data.path || start);
   }, [revision]);
   function context(e, item) {
     e.preventDefault();
@@ -238,6 +251,11 @@ function Pane({ p, start, openPath, revision, refresh, local, toggle }) {
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => drop(e, data.path)}
       >
+        {waiting && (
+          <button className="primary" onClick={() => load(addr)}>
+            Открыть файлы по SSH · {p.host}
+          </button>
+        )}
         {msg && <small>{msg}</small>}
         {entries.map((i, index) => (
           <div
@@ -315,6 +333,88 @@ function readLayout(p) {
     return {};
   }
 }
+const colors = {
+  Фиолетовый: "#bda6ff",
+  Голубой: "#88c7ff",
+  Бирюзовый: "#62dbc8",
+  Зелёный: "#a5dc83",
+  Жёлтый: "#f5cf76",
+  Оранжевый: "#ffab77",
+  Розовый: "#ff99bd",
+  Серый: "#b5bdcc",
+};
+function grouped(items, render, commands = false) {
+  const sections = new Map();
+  for (const item of items) {
+    const key = item.group ? JSON.stringify([item.pid || "", item.group]) : "";
+    if (!sections.has(key)) sections.set(key, []);
+    sections.get(key).push(item);
+  }
+  return [...sections].map(([key, rows]) => {
+    const first = rows[0];
+    const children = rows.map(render);
+    const content = commands ? (
+      <div className="grid">{children}</div>
+    ) : (
+      children
+    );
+    if (!key) return <React.Fragment key={key}>{content}</React.Fragment>;
+    return (
+      <details
+        key={key}
+        className="collection"
+        open
+        style={{ "--accent": first.groupColor || colors.Фиолетовый }}
+      >
+        <summary title={first.group}>
+          {first.group}
+          {commands && !first.pid && " · Общие"} <span>{rows.length}</span>
+        </summary>
+        {content}
+      </details>
+    );
+  });
+}
+function GroupField({ items, form, edit }) {
+  const names = [...new Set(items.map((x) => x.group).filter(Boolean))];
+  const name = form.group?.trim();
+  return (
+    <>
+      <label>
+        Группа
+        <input
+          list="groups"
+          placeholder="Выберите или введите название"
+          value={form.group || ""}
+          onChange={(e) =>
+            edit({ ...form, group: e.target.value, groupColor: undefined })
+          }
+        />
+      </label>
+      <datalist id="groups">
+        {names.map((g) => (
+          <option key={g} value={g} />
+        ))}
+      </datalist>
+      {name && (
+        <div className="row palette">
+          Цвет группы
+          {Object.entries(colors).map(([label, color]) => (
+            <button
+              type="button"
+              key={color}
+              title={label}
+              aria-label={label}
+              style={{ background: color }}
+              aria-pressed={form.groupColor === color}
+              onClick={() => edit({ ...form, groupColor: color })}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
 function Workspace({ p, cards, edit, active }) {
   const [initialLayout] = use(() => readLayout(p));
   const paths = useRef({});
@@ -329,10 +429,34 @@ function Workspace({ p, cards, edit, active }) {
     setTabs([...tabs, key]);
     select(key);
   }
-  const [locations, locate] = use([false, true]);
+  const [locations, locate] = use(() =>
+    [0, 1].map((i) => {
+      const saved = initialLayout.panels?.[i];
+      const local = !!p.host && (saved?.local ?? i === 1);
+      return {
+        local,
+        folder: saved?.folder || (local ? "~" : p.folder || "~"),
+        deferred:
+          !!p.host &&
+          !local &&
+          !!(saved || initialLayout.exploring || initialLayout.mode),
+      };
+    }),
+  );
+  function updatePane(i, change) {
+    locate((prev) =>
+      prev.map((pane, j) => (j === i ? { ...pane, ...change } : pane)),
+    );
+  }
   const [tabs, setTabs] = use(() => [uid()]),
     [tab, select] = use(tabs[0]),
-    [mode, panes] = use(initialLayout.exploring && !p.host ? 1 : 0),
+    [mode, panes] = use(
+      initialLayout.mode === 2
+        ? 2
+        : initialLayout.mode === 1 || initialLayout.exploring
+          ? 1
+          : 0,
+    ),
     [terminalMode, setTerminalMode] = use(
       ["collapsed", "expanded"].includes(initialLayout.terminalMode)
         ? initialLayout.terminalMode
@@ -355,9 +479,23 @@ function Workspace({ p, cards, edit, active }) {
     }
     localStorage.setItem(
       key,
-      JSON.stringify({ terminalMode, height, exploring }),
+      JSON.stringify({
+        terminalMode,
+        height,
+        exploring,
+        mode,
+        panels: locations.map(({ local, folder }) => ({ local, folder })),
+      }),
     );
-  }, [p.id, p.rememberLayout, terminalMode, height, exploring]);
+  }, [
+    p.id,
+    p.rememberLayout,
+    terminalMode,
+    height,
+    exploring,
+    mode,
+    locations,
+  ]);
   const expanded = terminalMode === "expanded";
   const collapsed = terminalMode === "collapsed";
   function revealTerminal() {
@@ -590,8 +728,9 @@ function Workspace({ p, cards, edit, active }) {
             </select>
           )}
         </div>
-        <div className="grid">
-          {shown.map((c) => {
+        {grouped(
+          shown,
+          (c) => {
             const Icon = icons[c.icon];
             return (
               <article key={c.id}>
@@ -606,25 +745,30 @@ function Workspace({ p, cards, edit, active }) {
                     <Pencil />
                   </button>
                 </div>
-                <p>
-                  {c.group && <em>{c.group} · </em>}
-                  {c.desc}
-                </p>
-                <pre>{c.code}</pre>
-                <div className="row">
-                  <button onClick={() => send(c.code, false, c)}>
+                {c.desc && <p>{c.desc}</p>}
+                <div className="row commandLine">
+                  <pre>{c.code}</pre>
+                  <button
+                    title="Вставить"
+                    aria-label="Вставить"
+                    onClick={() => send(c.code, false, c)}
+                  >
                     <ClipboardPaste />
-                    Вставить
                   </button>
-                  <button className="run" onClick={() => send(c.code, true, c)}>
+                  <button
+                    title="Выполнить"
+                    aria-label="Выполнить"
+                    className="run"
+                    onClick={() => send(c.code, true, c)}
+                  >
                     <Play />
-                    Выполнить
                   </button>
                 </div>
               </article>
             );
-          })}
-        </div>
+          },
+          true,
+        )}
         {!shown.length && <p>Здесь пока нет команд</p>}
       </section>
       <div
@@ -635,20 +779,23 @@ function Workspace({ p, cards, edit, active }) {
         hidden={expanded || !exploring}
       >
         <div className="panels">
-          {exploring && !mode && p.host && (
-            <div className="sshIdle">
-              <button className="primary" onClick={() => panes(1)}>
-                Открыть файлы по SSH · {p.host}
-              </button>
-            </div>
-          )}
-          {Array.from({ length: mode }, (_, i) => (
+          {locations.slice(0, mode).map(({ local, folder, deferred }, i) => (
             <Pane
-              key={i + "-" + locations[i]}
-              local={!!p.host && locations[i]}
-              toggle={() => locate(locations.map((v, j) => (i === j ? !v : v)))}
+              key={i + "-" + local}
+              local={local}
+              deferred={deferred}
+              onFolder={(path) =>
+                updatePane(i, { folder: path, deferred: false })
+              }
+              toggle={() =>
+                updatePane(i, {
+                  local: !local,
+                  folder: local ? p.folder || "~" : "~",
+                  deferred: false,
+                })
+              }
               p={p}
-              start={p.host && locations[i] ? "~" : p.folder || "~"}
+              start={folder}
               openPath={openPath}
               revision={revision}
               refresh={() => bump((n) => n + 1)}
@@ -788,24 +935,33 @@ function App({ initial }) {
       />
     );
   }
+  const groupItems = form?.project
+    ? projects
+    : cards.filter((c) => (c.pid || "") === (form?.pid || ""));
+  const groupColor =
+    form?.groupColor ||
+    groupItems.find((x) => x.group === form?.group?.trim())?.groupColor ||
+    colors.Фиолетовый;
   async function save(remove = false) {
     const { project, password, clear, remote, ...item } = form;
     item.id ||= uid();
+    item.group = item.group?.trim() || "";
+    item.groupColor = item.group ? groupColor : undefined;
     if (!remove && item.code && /[\x00-\x1f]/.test(item.code))
       return alert("Проверьте управляющие символы");
     if (!remove && !item.name?.trim()) return alert("Введите название");
     const key = project ? "projects" : "cards";
     if (project && !remote)
       Object.assign(item, { host: "", key: "", port: "" });
+    const previous = project && projects.find((x) => x.id === item.id);
+    const changed =
+      previous &&
+      ["folder", "host", "key", "port"].some(
+        (k) => (previous[k] || "") !== (item[k] || ""),
+      );
     if (
-      project &&
-      form.id &&
-      (remove ||
-        ["folder", "host", "key", "port"].some(
-          (k) =>
-            (form[k] || "") !==
-            (projects.find((p) => p.id === item.id)[k] || ""),
-        )) &&
+      previous &&
+      (remove || changed) &&
       !confirm("Вкладки этого проекта закроются. Продолжить?")
     )
       return;
@@ -818,6 +974,13 @@ function App({ initial }) {
           ? db[key].map((x) => (x.id === item.id ? item : x))
           : [...db[key], item],
     };
+    if (!remove && item.group) {
+      next[key] = next[key].map((x) =>
+        x.group === item.group && (x.pid || "") === (item.pid || "")
+          ? { ...x, groupColor }
+          : x,
+      );
+    }
     if (remove && project) next.cards = cards.filter((c) => c.pid !== item.id);
     const saved = await call(
       "update",
@@ -825,7 +988,13 @@ function App({ initial }) {
       { id: item.id, value: password },
       clear ? item.id : null,
     );
-    if (remove && project) localStorage.removeItem(layoutKey(item.id));
+    if (project && (remove || changed)) {
+      const layout = readLayout(item);
+      delete layout.panels;
+      if (remove || !item.rememberLayout)
+        localStorage.removeItem(layoutKey(item.id));
+      else localStorage.setItem(layoutKey(item.id), JSON.stringify(layout));
+    }
     set(saved);
     edit(null);
     if (project) activate(remove ? saved.projects[0].id : item.id);
@@ -851,7 +1020,7 @@ function App({ initial }) {
             <Plus />
           </button>
         </div>
-        {projects.map((p) => (
+        {grouped(projects, (p) => (
           <button
             className={p.id === id ? "on" : ""}
             key={p.id}
@@ -911,6 +1080,11 @@ function App({ initial }) {
               </button>
             </div>
             <label>Название{field("name", "", true)}</label>
+            <GroupField
+              items={groupItems}
+              form={{ ...form, groupColor }}
+              edit={edit}
+            />
             {form.project ? (
               <>
                 <label>
@@ -989,7 +1163,8 @@ function App({ initial }) {
                   />{" "}
                   Запоминать вид проекта после перезапуска
                   <small>
-                    Режим и высоту терминала, вкладку «Команды» или «Проводник».
+                    Режим и высоту терминала, выбранную вкладку, число панелей,
+                    их расположение и папки.
                   </small>
                 </label>
                 <label>
@@ -1028,27 +1203,6 @@ function App({ initial }) {
               </>
             ) : (
               <>
-                <label>
-                  Группа
-                  <input
-                    list="groups"
-                    placeholder="Например, Git"
-                    value={form.group || ""}
-                    onChange={(e) => edit({ ...form, group: e.target.value })}
-                  />
-                </label>
-                <datalist id="groups">
-                  {[
-                    ...new Set(
-                      cards
-                        .filter((c) => !c.pid || c.pid === id)
-                        .map((c) => c.group)
-                        .filter(Boolean),
-                    ),
-                  ].map((g) => (
-                    <option key={g}>{g}</option>
-                  ))}
-                </datalist>
                 <label>Описание{field("desc")}</label>
                 <label>
                   Команда{field("code", "Например, git status", true)}
@@ -1071,7 +1225,11 @@ function App({ initial }) {
                     type="checkbox"
                     checked={!form.pid}
                     onChange={(e) =>
-                      edit({ ...form, pid: e.target.checked ? "" : id })
+                      edit({
+                        ...form,
+                        groupColor: undefined,
+                        pid: e.target.checked ? "" : id,
+                      })
                     }
                   />{" "}
                   Показывать во всех проектах

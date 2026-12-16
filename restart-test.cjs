@@ -34,6 +34,8 @@ app.on("browser-window-created", (_, win) => {
  const active=s=>document.querySelector("main:not([hidden]) "+s)
  const tick=()=>new Promise(r=>setTimeout(r,150))
  if(!active('.terminalCollapse[aria-pressed=true]')||!active('.explorer:not([hidden]) .pane'))throw Error("Project layout lost")
+ const addresses=[...document.querySelectorAll('main:not([hidden]) .pane input')].map(el=>el.value)
+ if(addresses.length!==2||!addresses[0].endsWith('/multi')||!addresses[1].endsWith('/out'))throw Error('Pane paths lost '+addresses)
  active('.terminalCollapse').click()
  await tick()
  if(active('footer').style.height!=="184px")throw Error("Terminal height lost")
@@ -46,9 +48,13 @@ app.on("browser-window-created", (_, win) => {
  document.querySelector("form .primary").click()
  await tick()
  if(localStorage.getItem('workspace:mac')!==null)throw Error("Layout not cleared")
- ;[...document.querySelectorAll("aside>button")].find(el=>el.innerText.includes("Demo")).click()
+ ;[...document.querySelectorAll("aside button")].find(el=>el.innerText.includes("Demo")).click()
  await tick()
  if(!active('section:not([hidden])')||active('footer').style.height!=="260px")throw Error("Disabled layout restored")
+ const projectGroup=document.querySelector('aside .collection')
+ const commandGroup=active('section .collection')
+ if(projectGroup.style.getPropertyValue('--accent')!=='#88c7ff'||commandGroup.style.getPropertyValue('--accent')!=='#a5dc83')throw Error('Group colors lost')
+ if(!commandGroup.querySelector('.commandLine [title="Вставить"]')||!commandGroup.querySelector('.commandLine .run'))throw Error('Command actions missing')
  if(document.querySelector(".queueBar select").value!=="1")throw Error("Queue limit lost")
  const row=document.querySelector(".transfer.paused")
  if(!row||row.querySelector("progress").value<=0)throw Error("Missing restored job")
@@ -106,9 +112,13 @@ exec /bin/sh -c "$2"
         throw Error(find("footer").innerText+" "+find("header").innerText)
       })()`);
       await wc.executeJavaScript(
-        `[...document.querySelectorAll("aside>button")].find(el=>el.innerText.includes("Mock")).click()`,
+        `[...document.querySelectorAll("aside button")].find(el=>el.innerText.includes("Mock")).click()`,
       );
       await new Promise((r) => setTimeout(r, 400));
+      await wc.executeJavaScript(`(()=>{
+        const panes=document.querySelectorAll('main:not([hidden]) .pane')
+        if(panes.length!==2||panes[0].querySelector('button').textContent!=='Mac'||panes[1].querySelector('button').textContent!=='SSH'||panes[1].querySelector('input').value!=='/remote/test'||!panes[1].querySelector('.listing .primary'))throw Error('Remote panel state lost')
+      })()`);
       assert.ok(!fs.existsSync(tmp + "/connection-started"));
       assert.ok((await check("connected")).includes("dev project's folder"));
       assert.ok(fs.existsSync(tmp + "/connection-started"));
