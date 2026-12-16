@@ -171,7 +171,7 @@ function Pane({ p, start, openPath, revision, refresh, local, toggle }) {
         status("");
       }
     } catch (e) {
-      if (seq === serial.current) status(e.message);
+      if (seq === serial.current) status(e.message.replace(/^.*?Error: /, ""));
     }
   }
   useEffect(() => {
@@ -315,6 +315,7 @@ function Workspace({ p, cards, edit, active }) {
   const [tabs, setTabs] = use(() => [uid()]),
     [tab, select] = use(tabs[0]),
     [mode, panes] = use(0),
+    [exploring, explore] = use(false),
     [revision, bump] = use(0),
     [q, search] = use(""),
     [filter, choose] = use("Все"),
@@ -434,23 +435,53 @@ function Workspace({ p, cards, edit, active }) {
           </>
         )}
         <button
-          className={mode ? "on" : ""}
-          onClick={() => panes(mode ? 0 : 1)}
-        >
-          <FolderOpen />
-          Проводник
-        </button>
-        <button
           title="Настройки проекта"
           onClick={() => edit({ project: true, ...p })}
         >
           <Settings />
         </button>
       </header>
-      <section>
-        <div className="row">
-          <h3>Команды</h3>
-          <span className="grow" />
+      <div className="workspaceBar row">
+        <div
+          role="tablist"
+          aria-label="Раздел проекта"
+          className="workspaceTabs"
+        >
+          {["Команды", "Проводник"].map((label, i) => {
+            const selected = exploring === !!i;
+            return (
+              <button
+                key={label}
+                role="tab"
+                id={p.id + "-tab-" + i}
+                aria-controls={p.id + "-panel-" + i}
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => {
+                  if (i && !mode) panes(1);
+                  explore(!!i);
+                }}
+                onKeyDown={(e) => {
+                  if (
+                    ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)
+                  ) {
+                    e.preventDefault();
+                    const next =
+                      e.key === "Home" ? 0 : e.key === "End" ? 1 : 1 - i;
+                    const button = e.currentTarget.parentElement.children[next];
+                    button.focus();
+                    button.click();
+                  }
+                }}
+              >
+                {i ? <FolderOpen /> : <Shell />}
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <span className="grow" />
+        <div className="row commandTools" hidden={exploring}>
           <label className="search">
             <Search />
             <input
@@ -473,6 +504,24 @@ function Workspace({ p, cards, edit, active }) {
             Команда
           </button>
         </div>
+        {exploring && (
+          <button
+            title="Две панели"
+            aria-pressed={mode === 2}
+            className={mode === 2 ? "on" : ""}
+            onClick={() => panes(mode === 2 ? 1 : 2)}
+          >
+            <Columns2 />
+            Две панели
+          </button>
+        )}
+      </div>
+      <section
+        role="tabpanel"
+        id={p.id + "-panel-0"}
+        aria-labelledby={p.id + "-tab-0"}
+        hidden={exploring}
+      >
         <div className="filters">
           {["Все", "Проект", "Общие"].map((f) => (
             <button
@@ -533,40 +582,28 @@ function Workspace({ p, cards, edit, active }) {
         </div>
         {!shown.length && <p>Здесь пока нет команд</p>}
       </section>
-      {!!mode && (
-        <div className="explorer">
-          <div className="row">
-            <strong>Проводник</strong>
-            <span className="grow" />
-            <button
-              title="Две панели"
-              className={mode === 2 ? "on" : ""}
-              onClick={() => panes(mode === 2 ? 1 : 2)}
-            >
-              <Columns2 />
-            </button>
-            <button onClick={() => panes(0)}>
-              <X />
-            </button>
-          </div>
-          <div className="panels">
-            {Array.from({ length: mode }, (_, i) => (
-              <Pane
-                key={i + "-" + locations[i]}
-                local={!!p.host && locations[i]}
-                toggle={() =>
-                  locate(locations.map((v, j) => (i === j ? !v : v)))
-                }
-                p={p}
-                start={p.host && locations[i] ? "~" : p.folder || "~"}
-                openPath={openPath}
-                revision={revision}
-                refresh={() => bump((n) => n + 1)}
-              />
-            ))}
-          </div>
+      <div
+        className="explorer"
+        role="tabpanel"
+        id={p.id + "-panel-1"}
+        aria-labelledby={p.id + "-tab-1"}
+        hidden={!exploring}
+      >
+        <div className="panels">
+          {Array.from({ length: mode }, (_, i) => (
+            <Pane
+              key={i + "-" + locations[i]}
+              local={!!p.host && locations[i]}
+              toggle={() => locate(locations.map((v, j) => (i === j ? !v : v)))}
+              p={p}
+              start={p.host && locations[i] ? "~" : p.folder || "~"}
+              openPath={openPath}
+              revision={revision}
+              refresh={() => bump((n) => n + 1)}
+            />
+          ))}
         </div>
-      )}
+      </div>
       <footer style={{ height }}>
         <div
           className="handle"

@@ -91,6 +91,7 @@ try {
     "preload.cjs",
     "queue.cjs",
     "storage.cjs",
+    "ssh-errors.cjs",
     "dist",
   ])
     copy(file, path.join(app, file));

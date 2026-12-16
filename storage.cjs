@@ -1,3 +1,4 @@
+const { sshHint } = require("./ssh-errors.cjs");
 const fs = require("node:fs/promises");
 const path = require("node:path").posix;
 const os = require("node:os");
@@ -98,7 +99,8 @@ async function connect(args, signal) {
   proc.stderr.on("data", (d) => (stderr = (stderr + d).slice(-4096)));
   function fail(e) {
     if (failure) return;
-    failure = Error(stderr.trim() || e?.message || "Соединение SFTP прервано");
+    const raw = stderr.trim() || e?.message || "Соединение SFTP прервано";
+    failure = Error(sshHint(raw) || raw);
     for (const reject of pending) reject(failure);
     pending.clear();
     proc.kill();

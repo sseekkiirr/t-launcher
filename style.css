@@ -188,7 +188,7 @@ select,
 }
 .filters {
   display: flex;
-  margin: 14px 0;
+  margin: 0 0 14px;
   gap: 4px;
 }
 .filters button {
@@ -257,8 +257,7 @@ pre {
   overflow: auto;
   user-select: all;
 }
-footer,
-.explorer {
+footer {
   border-top: 1px solid #343640;
   position: relative;
   flex: none;
@@ -292,11 +291,13 @@ footer {
   min-height: 0;
 }
 .explorer {
-  height: 32vh;
-  padding: 6px 18px;
+  flex: 1;
+  min-height: 0;
+  padding: 14px 24px;
 }
 .panels {
-  height: calc(100% - 37px);
+  height: 100%;
+  gap: 0;
   align-items: stretch;
 }
 .listing {
@@ -448,9 +449,6 @@ body {
 #root:has(+ #transfers .transfer) footer {
   max-height: 30vh;
 }
-#root:has(+ #transfers .transfer) .explorer {
-  height: 22vh;
-}
 .queueBar {
   position: sticky;
   top: 0;
@@ -514,9 +512,6 @@ body {
 @media (max-height: 760px) {
   #root:has(+ #transfers .transfer) footer {
     max-height: 24vh;
-  }
-  #root:has(+ #transfers .transfer) .explorer {
-    height: 21vh;
   }
 }
 .entry {
@@ -591,9 +586,6 @@ body {
 #root:has(+ #transfers .folderRows) footer {
   max-height: 21vh;
 }
-#root:has(+ #transfers .folderRows) .explorer {
-  height: 18vh;
-}
 .sshState {
   display: flex;
   align-items: center;
@@ -643,4 +635,54 @@ body {
   white-space: nowrap;
   text-overflow: ellipsis;
   max-width: 45vw;
+}
+.workspaceBar {
+  padding: 0 24px;
+  min-height: 57px;
+  border-bottom: 1px solid #343743;
+  background: #191b22;
+}
+.workspaceTabs {
+  display: flex;
+  align-self: stretch;
+  gap: 12px;
+}
+.workspaceTabs button {
+  font-size: 14px;
+  font-weight: 600;
+  position: relative;
+  border-radius: 0;
+  color: #a7acbc;
+}
+.workspaceTabs [aria-selected="true"] {
+  color: #c7b6ff;
+}
+.workspaceTabs [aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 4px 0;
+  height: 3px;
+  background: #b39aff;
+  border-radius: 3px 3px 0 0;
+}
+.panels > .pane:first-child:not(:only-child) {
+  padding-right: 16px;
+}
+.panels > .pane + .pane {
+  padding-left: 16px;
+  border-left: 1px solid #575e72;
+}
+.listing {
+  margin-top: 9px;
+}
+@media (max-width: 1080px) {
+  .panels > .pane > .row {
+    gap: 3px;
+  }
+  .panels > .pane button {
+    padding-inline: 7px;
+  }
+  .workspaceBar {
+    padding-inline: 15px;
+  }
 }

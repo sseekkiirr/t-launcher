@@ -22,6 +22,7 @@ if (fs.existsSync(helper) && !(fs.statSync(helper).mode & 0o100))
 const home = os.homedir(),
   sshDir = path.join(home, ".ssh");
 const storage = require("./storage.cjs");
+const { sshHint } = require("./ssh-errors.cjs");
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 const sessions = new Map();
 let win, state, file;
@@ -90,7 +91,7 @@ function sshArgs(p) {
 }
 const localPath = (p) =>
   path.resolve((p.folder || home).replace(/^~(?=\/|$)/, home));
-const cd = (p) =>
+const cd = (p, then = " && ") =>
   p.folder
     ? "cd -- " +
       (p.folder === "~"
@@ -98,11 +99,11 @@ const cd = (p) =>
         : p.folder.startsWith("~/")
           ? "~/" + quote(p.folder.slice(2))
           : quote(p.folder)) +
-      " && "
+      then
     : "";
 function sshSession(p, id) {
   if (!/^[0-9a-f-]{36}$/.test(id)) throw Error("Некорректная вкладка");
-  const enter = cd({ ...p, folder: p.folder || "~" });
+  const enter = cd({ ...p, folder: p.folder || "~" }, " || exit 72; ");
   const command =
     enter +
     `printf '\\033]777;${id}\\007' && printf 'Подключено · ' && pwd && exec "\${SHELL:-/bin/sh}" -i`;
@@ -683,21 +684,32 @@ const api = {
       },
     );
     sessions.set(id, { proc, pid });
+    let diagnostic = "",
+      connected = false;
     proc.onData((s) => {
+      if (p.host && !connected) {
+        diagnostic = (diagnostic + s).slice(-8192);
+        if (diagnostic.includes("]777;" + id)) {
+          connected = true;
+          diagnostic = "";
+        }
+      }
       if (sessions.has(id)) win.webContents.send("output", id, s);
     });
     proc.onExit(({ exitCode }) => {
-      if (sessions.delete(id))
-        win.webContents.send(
-          "output",
-          id,
-          p.host && exitCode
-            ? "\r\n[SSH завершён · код " +
-                exitCode +
-                ". Проверьте адрес, ключ и рабочую папку в настройках проекта.]"
-            : "\r\n[Сеанс завершён]",
-          true,
-        );
+      if (!sessions.delete(id)) return;
+      let message = "Сеанс завершён";
+      if (p.host && !connected) {
+        const hint =
+          exitCode === 72
+            ? "Вход выполнен, но рабочая папка недоступна. Проверьте путь и права доступа в настройках проекта."
+            : sshHint(diagnostic) ||
+              "Не удалось открыть SSH-сеанс. Проверьте сообщение OpenSSH выше.";
+        message = "SSH · код " + exitCode + " · " + hint;
+      } else if (p.host && exitCode === 255)
+        message =
+          "Соединение SSH прервано. Проверьте сеть и VPN, затем подключитесь снова.";
+      win.webContents.send("output", id, "\r\n[" + message + "]", true);
     });
   },
   input: (id, s) => sessions.get(id)?.proc.write(s),

@@ -29,11 +29,21 @@ app.on("browser-window-created", (_, win) => {
  click('.run')
  await new Promise(r=>setTimeout(r,800))
  const requireHome=${JSON.stringify(require("os").homedir())}; const lines=document.querySelector('.xterm-rows').innerText
- click('header button')
+ click('[role=tab][id$="-tab-1"]')
  click('[title="Новая вкладка"]')
  await new Promise(r=>setTimeout(r,800))
  click('[title="Две панели"]')
  await new Promise(r=>setTimeout(r,800))
+ const panels=()=>[...document.querySelectorAll('[role=tabpanel]')].filter(el=>el.getClientRects().length)
+ const visible=kind=>panels().length===1&&panels()[0].matches(kind)&&document.querySelector('footer').clientHeight>0
+ const right=document.querySelector('.pane+.pane')
+ if(!visible('.explorer')||parseFloat(getComputedStyle(right).borderLeftWidth)<1)throw Error("Explorer layout")
+ click('[role=tab][id$="-tab-0"]')
+ await new Promise(r=>setTimeout(r,100))
+ if(!visible('section')||document.querySelector('.commandTools').hidden)throw Error("Commands layout")
+ click('[role=tab][id$="-tab-1"]')
+ await new Promise(r=>setTimeout(r,100))
+ if(!visible('.explorer')||right!==document.querySelector('.pane+.pane'))throw Error("Lost panels")
  const result=[document.querySelectorAll('article').length,lines.includes(requireHome),document.querySelectorAll('.screen').length,document.querySelectorAll('.pane').length,document.querySelectorAll('.entry').length>0]
  const tick=()=>new Promise(r=>setTimeout(r,200))
  const type=async(el,value)=>{
@@ -47,7 +57,7 @@ app.on("browser-window-created", (_, win) => {
  click('form .primary')
  await tick()
  result.push(document.querySelectorAll('main:not([hidden]) article').length)
- click('main:not([hidden]) section .primary')
+ click('main:not([hidden]) .commandTools .primary')
  await tick()
  await type(document.querySelector('form input'),'Demo command')
  await type(document.querySelector('form input[list=groups]'),'Demo group')

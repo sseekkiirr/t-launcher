@@ -66,6 +66,10 @@ while [ "$#" -gt 2 ]; do shift; done
 export HOME="$(dirname "$(dirname "$0")")"
 export SHELL=/bin/sh
 touch "$HOME/connection-started"
+if [ -f "$HOME/timeout" ]; then
+  printf "ssh: connect to host mock.invalid port 22: Operation timed out\n" >&2
+  exit 255
+fi
 exec /bin/sh -c "$2"
 `,
       );
@@ -95,7 +99,15 @@ exec /bin/sh -c "$2"
       );
       await new Promise((r) => setTimeout(r, 200));
       fs.renameSync(folder, tmp + "/moved");
-      assert.ok((await check("failed")).includes("Проверьте адрес"));
+      assert.match(await check("failed"), /рабочая папка недоступна/);
+      fs.writeFileSync(tmp + "/timeout", "");
+      const timeout = await check("failed");
+      assert.ok(
+        timeout.includes("VPN") && timeout.includes("Operation timed out"),
+        timeout,
+      );
+      fs.unlinkSync(tmp + "/timeout");
+      console.log("SSH timeout and VPN hint passed");
       fs.renameSync(tmp + "/moved", folder);
       assert.ok((await check("connected")).includes("dev project's folder"));
       console.log(
