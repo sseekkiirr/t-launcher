@@ -235,8 +235,6 @@ app.on("browser-window-created", (_, win) => {
  if(document.querySelector('.sortGrip,.grip')||getComputedStyle(document.querySelector('.queueBar select')).backgroundImage==='none')throw Error('Drag handles or select styling')
  active('summary[title="Empty shared"]').click()
  await tick()
- active('[role=tab][id$="-tab-1"]').click()
- await tick()
  const handle=document.querySelector('main:not([hidden]) .handle')
  handle.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,buttons:1,clientY:innerHeight-184}))
  await tick()
@@ -244,6 +242,86 @@ app.on("browser-window-created", (_, win) => {
  await tick()
  return result
  })()`);
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+      const dragSidebar = async (selector, width) => {
+        const { x, y, current } = await wc.executeJavaScript(`(()=>{
+          const panel=document.querySelector('${selector}')
+          const box=panel.getBoundingClientRect()
+          return {x:Math.round(box.right-1),y:Math.round(box.top+box.height/2),current:panel.offsetWidth}
+        })()`);
+        const end = x + width - current;
+        await wc.executeJavaScript(
+          `document.querySelector('${selector}').nextElementSibling.addEventListener('pointerdown',e=>{window.testPointer=e.pointerId},{once:true})`,
+        );
+        wc.sendInputEvent({
+          type: "mouseDown",
+          x,
+          y,
+          button: "left",
+          clickCount: 1,
+        });
+        await settle();
+        // Electron's synthetic mouseMove reports buttons=0 even with leftButton.
+        const halfway = Math.round((x + end) / 2);
+        await wc.executeJavaScript(
+          `document.querySelector('${selector}').nextElementSibling.dispatchEvent(new PointerEvent('pointermove',{pointerId:window.testPointer,clientX:${halfway},buttons:1,bubbles:true}))`,
+        );
+        await settle();
+        if (
+          (await wc.executeJavaScript(
+            `document.querySelector('${selector}').offsetWidth`,
+          )) !==
+          current + halfway - x
+        )
+          throw Error("Sidebar did not track pointer");
+        wc.sendInputEvent({
+          type: "mouseUp",
+          x: end,
+          y,
+          button: "left",
+          clickCount: 1,
+        });
+        await settle();
+        const actual = await wc.executeJavaScript(
+          `document.querySelector('${selector}').offsetWidth`,
+        );
+        if (actual !== width)
+          throw Error(selector + " drag failed " + actual + " vs " + width);
+      };
+      const tree = "main:not([hidden]) .commandTree";
+      await dragSidebar("aside", 268);
+      await dragSidebar(tree, 252);
+      const size = win.getSize();
+      await wc.executeJavaScript(
+        'document.querySelector("aside + .sidebarDivider").dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))',
+      );
+      await settle();
+      win.setSize(960, 720);
+      await settle();
+      if (
+        !(await wc.executeJavaScript(
+          'document.querySelector("main:not([hidden])").clientWidth>=680 && document.querySelector("main:not([hidden]) .commandResults").clientWidth>=290',
+        ))
+      )
+        throw Error("Sidebars overflow narrow window");
+      win.setSize(...size);
+      await settle();
+      await wc.executeJavaScript(
+        'document.querySelector("aside + .sidebarDivider").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))',
+      );
+      await settle();
+      if (
+        (await wc.executeJavaScript(
+          'document.querySelector("aside").offsetWidth',
+        )) !== 212
+      )
+        throw Error("Sidebar reset failed");
+      await dragSidebar("aside", 268);
+      await wc.executeJavaScript(
+        `document.querySelector('main:not([hidden]) [role=tab][id$="-tab-1"]').click()`,
+      );
+      await settle();
+      console.log("Sidebar drag, minimum workspace and reset passed");
       process.env.PATH = tmp + "/mock:" + process.env.PATH;
       await wc.executeJavaScript(`(async()=>{
         const {call}=window.bridge

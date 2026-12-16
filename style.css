@@ -87,9 +87,35 @@ small {
   margin-top: 5px;
   overflow-wrap: anywhere;
 }
-aside {
-  width: 212px;
+.sidebarFrame {
+  position: relative;
   flex: none;
+  min-height: 0;
+}
+.sidebarDivider {
+  position: absolute;
+  inset: 0 -4px 0 auto;
+  width: 9px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.sidebarDivider::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  border-radius: 2px;
+}
+.sidebarDivider:is(:hover, :active, :focus-visible)::after {
+  background: #b39aff;
+}
+body:has(.sidebarDivider:active) {
+  user-select: none;
+  cursor: col-resize;
+}
+aside {
+  height: 100%;
   padding: 23px 14px;
   background: #121419;
   border-right: 1px solid #292c35;
@@ -305,8 +331,7 @@ aside details[open] > summary::before,
   gap: 15px;
 }
 .commandTree {
-  width: clamp(182px, 19%, 245px);
-  flex: none;
+  height: 100%;
   overflow: auto;
   border-right: 1px solid #373a46;
   padding: 3px 12px 8px 3px;

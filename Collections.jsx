@@ -1,3 +1,4 @@
+import ResizableSidebar from "./ResizableSidebar.jsx";
 import { rowDrag } from "./rowDrag.js";
 import React, { useRef, useState } from "react";
 import {
@@ -302,6 +303,7 @@ export function GroupPreferences({
 }
 
 export default function Collections({
+  projectId,
   items,
   definitions,
   newGroup,
@@ -539,20 +541,25 @@ export default function Collections({
   return (
     <div className="commandBrowser">
       {definitions.length > 0 && (
-        <nav className="commandTree" aria-label="Группы команд">
-          <button className={!selected ? "on" : ""} onClick={() => select("")}>
-            Все команды
-          </button>
-          <button
-            className={selected === "ungrouped" ? "on" : ""}
-            onClick={() => select("ungrouped")}
-            {...target({ key: "" })}
-          >
-            Без группы
-          </button>
-          {tree}
-          {root}
-        </nav>
+        <ResizableSidebar projectId={projectId}>
+          <nav className="commandTree" aria-label="Группы команд">
+            <button
+              className={!selected ? "on" : ""}
+              onClick={() => select("")}
+            >
+              Все команды
+            </button>
+            <button
+              className={selected === "ungrouped" ? "on" : ""}
+              onClick={() => select("ungrouped")}
+              {...target({ key: "" })}
+            >
+              Без группы
+            </button>
+            {tree}
+            {root}
+          </nav>
+        </ResizableSidebar>
       )}
       <div className="commandResults">
         <div className="grid">{visible.map(renderItem)}</div>

@@ -1,3 +1,4 @@
+import ResizableSidebar, { commandWidthKey } from "./ResizableSidebar.jsx";
 import "./Transfers.jsx";
 import Collections, {
   GroupPreferences,
@@ -720,6 +721,7 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
           ))}
         </div>
         <Collections
+          projectId={p.id}
           items={shown}
           definitions={available}
           newGroup={newGroup}
@@ -1115,6 +1117,7 @@ function App({ initial }) {
       { id: item.id, value: password },
       clear ? item.id : null,
     );
+    if (project && remove) localStorage.removeItem(commandWidthKey(item.id));
     if (project && (remove || changed)) {
       const layout = readLayout(item);
       delete layout.panels;
@@ -1156,48 +1159,50 @@ function App({ initial }) {
         )
       }
     >
-      <aside>
-        <h2>
-          <b className="logo">
-            <Shell />
-          </b>
-          t-launcher
-        </h2>
-        <div className="row caption">
-          ПРОЕКТЫ
-          <span className="grow" />
-          <button
-            title="Создать группу проектов"
-            onClick={() => newGroup({ kind: "projects" })}
-          >
-            <FolderPlus />
-          </button>
-          <button
-            title="Создать проект"
-            onClick={() => edit({ project: true, folder: "~" })}
-          >
-            <Plus />
-          </button>
-        </div>
-        <Collections
-          items={projects}
-          definitions={catalog.projects}
-          newGroup={newGroup}
-          move={move}
-        >
-          {(p, drop) => (
+      <ResizableSidebar>
+        <aside>
+          <h2>
+            <b className="logo">
+              <Shell />
+            </b>
+            t-launcher
+          </h2>
+          <div className="row caption">
+            ПРОЕКТЫ
+            <span className="grow" />
             <button
-              className={p.id === id ? "on" : ""}
-              key={p.id}
-              {...drop}
-              onClick={() => activate(p.id)}
+              title="Создать группу проектов"
+              onClick={() => newGroup({ kind: "projects" })}
             >
-              {p.host ? <Server /> : <Monitor />}
-              <span>{p.name}</span>
+              <FolderPlus />
             </button>
-          )}
-        </Collections>
-      </aside>
+            <button
+              title="Создать проект"
+              onClick={() => edit({ project: true, folder: "~" })}
+            >
+              <Plus />
+            </button>
+          </div>
+          <Collections
+            items={projects}
+            definitions={catalog.projects}
+            newGroup={newGroup}
+            move={move}
+          >
+            {(p, drop) => (
+              <button
+                className={p.id === id ? "on" : ""}
+                key={p.id}
+                {...drop}
+                onClick={() => activate(p.id)}
+              >
+                {p.host ? <Server /> : <Monitor />}
+                <span>{p.name}</span>
+              </button>
+            )}
+          </Collections>
+        </aside>
+      </ResizableSidebar>
       {projects
         .filter((p) => opened.includes(p.id))
         .map((p) => (
