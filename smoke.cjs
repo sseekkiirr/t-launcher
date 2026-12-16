@@ -165,6 +165,7 @@ app.on("browser-window-created", (_, win) => {
         const db=await call('init')
         localStorage.setItem('workspace:mock',JSON.stringify({exploring:true,mode:2,panels:[{local:true,folder:${JSON.stringify(tmp)}},{local:false,folder:'/remote/test'}]}))
         db.projects.push({id:'mock',rememberLayout:true,host:'mock.invalid',name:'Mock',folder:"~/dev project's folder"})
+        db.cards.push({id:'shared-test',pid:'',name:'Shared',group:'Shared group',groupColor:'#ffab77',icon:'Shell',code:'pwd'})
         await call('update',db)
         const tmp=${JSON.stringify(tmp)}
         await call('transfer','mock',true,tmp+'/source',tmp,'remote',false)

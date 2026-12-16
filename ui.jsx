@@ -973,6 +973,13 @@ function App({ initial }) {
     <GroupPreferences
       projects={projects}
       cards={cards}
+      create={(kind, { group, pid }) =>
+        edit(
+          kind === "projects"
+            ? { project: true, folder: "~", group }
+            : { pid: pid || "", icon: "Shell", group },
+        )
+      }
       saveGroups={async (kind, items) => {
         set(await call("update", { projects, cards, [kind]: items }));
       }}

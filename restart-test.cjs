@@ -93,17 +93,19 @@ app.on("browser-window-created", (_, win) => {
           const root=document.querySelector(kind==="cards"?"main:not([hidden]) section":"aside")
           const old=kind==="cards"?"Demo group":"Work"
           const group=name=>root.querySelector('summary[title="'+name+'"]')
-          const menu=async(name,index)=>{
+          const menu=async(name,label)=>{
             group(name).dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:innerWidth-1,clientY:innerHeight-1}))
             await tick()
             const dialog=document.querySelector("dialog.menu[open]")
             if(!dialog||dialog.getBoundingClientRect().bottom>innerHeight)throw Error("Group menu outside viewport")
-            dialog.querySelectorAll("button")[index].click()
+            const action=[...dialog.querySelectorAll("button")].find(button=>button.textContent===label)
+            if(!action)throw Error("Missing action "+label)
+            action.click()
             await tick()
           }
           group(old).click()
           await tick()
-          await menu(old,0)
+          await menu(old,"Переименовать группу")
           const form=document.querySelector("dialog form")
           form.elements.groupName.value="Second"
           form.requestSubmit()
@@ -113,18 +115,38 @@ app.on("browser-window-created", (_, win) => {
           form.requestSubmit()
           await tick()
           if(group(old)||!group("Renamed")||group("Renamed").parentNode.open)throw Error("Lost collapsed state on rename "+kind)
-          await menu("Renamed",1)
+          await menu("Renamed","Изменить цвет")
           document.querySelector('dialog button[title="Розовый"]').click()
           await tick()
           const changed=await window.bridge.call("init")
           const rows=changed[kind].filter(item=>item.group==="Renamed")
           if(rows.length!==2||rows.some(item=>item.groupColor!=="#ff99bd"))throw Error("Group color failed "+kind)
-          await menu("Renamed",2)
+          await menu("Renamed","Удалить группу")
           document.querySelector("dialog form .danger").click()
           await tick()
           const after=await window.bridge.call("init")
           if(group("Renamed")||after[kind].length!==before[kind].length||rows.some(row=>!after[kind].some(item=>item.id===row.id&&!item.group&&item.pid===row.pid&&item.code===row.code)))throw Error("Group removal lost items "+kind)
           if(!terminal||terminal!==document.querySelector("main:not([hidden]) .xterm"))throw Error("Terminal replaced")
+          for(const name of kind==="cards"?["Second","Shared group"]:["Second"]){
+            const original=before[kind].find(item=>item.group===name)
+            const opened=group(name).parentNode.open
+            await menu(name,kind==="cards"?"Создать команду":"Создать проект")
+            const editor=document.querySelector(".back form")
+            if(editor.querySelector("input[list=groups]").value!==name||editor.querySelector("input").value)throw Error("Bad group defaults")
+            if(kind==="cards"&&editor.querySelector("input[type=checkbox]").checked!==!original.pid)throw Error("Wrong scope")
+            const type=async(input,value)=>{
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,value)
+              input.dispatchEvent(new Event("input",{bubbles:true}))
+              await tick()
+            }
+            const title="Created "+kind+" "+name
+            await type(editor.querySelector("input"),title)
+            if(kind==="cards")await type(editor.querySelector("input[placeholder*=git]"),"pwd")
+            editor.requestSubmit()
+            await tick()
+            const saved=(await window.bridge.call("init"))[kind].find(item=>item.name===title)
+            if(!saved||saved.group!==name||saved.groupColor!==original.groupColor||saved.pid!==original.pid||group(name).parentNode.open!==opened)throw Error("Create in group failed "+title)
+          }
         }
       })()`);
       console.log("Project and command group menu tests passed");

@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { GripVertical, Pencil, Palette, Trash2 } from "lucide-react";
+import { GripVertical, Pencil, Palette, Trash2, Plus } from "lucide-react";
 import { collections, groupKey } from "./ordering.js";
 
 export const colors = {
@@ -30,7 +30,7 @@ export function GroupColors({ value, onChange }) {
   );
 }
 
-function GroupMenu({ menu, items, close, apply }) {
+function GroupMenu({ menu, items, close, apply, create }) {
   const ref = useRef(null);
   const [action, choose] = useState("menu");
   const [error, setError] = useState("");
@@ -81,7 +81,7 @@ function GroupMenu({ menu, items, close, apply }) {
         context
           ? {
               left: Math.max(6, Math.min(x, innerWidth - 246)),
-              top: Math.max(6, Math.min(y, innerHeight - 148)),
+              top: Math.max(6, Math.min(y, innerHeight - 190)),
             }
           : undefined
       }
@@ -96,6 +96,15 @@ function GroupMenu({ menu, items, close, apply }) {
     >
       {context ? (
         <div>
+          <button
+            onClick={() => {
+              close();
+              create(kind, first);
+            }}
+          >
+            <Plus />
+            {kind === "projects" ? "Создать проект" : "Создать команду"}
+          </button>
           <button onClick={() => choose("rename")}>
             <Pencil />
             Переименовать группу
@@ -191,7 +200,13 @@ function loadCollapsed() {
   }
 }
 
-export function GroupPreferences({ projects, cards, children, saveGroups }) {
+export function GroupPreferences({
+  projects,
+  cards,
+  children,
+  saveGroups,
+  create,
+}) {
   const [menu, openMenu] = useState(null);
   async function apply(items, updated) {
     const { kind, first, onRename } = menu;
@@ -240,6 +255,7 @@ export function GroupPreferences({ projects, cards, children, saveGroups }) {
           items={menu.kind === "cards" ? cards : projects}
           close={() => openMenu(null)}
           apply={apply}
+          create={create}
         />
       )}
     </GroupState.Provider>
