@@ -1,0 +1,852 @@
+import "./Transfers.jsx";
+import React, { useState as use, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
+import {
+  Folder,
+  Files,
+  HardDrive,
+  Monitor,
+  GitBranch,
+  Box,
+  Cloud,
+  Database,
+  Rocket,
+  Star,
+  Server,
+  Globe,
+  Terminal as Shell,
+  Plus,
+  Settings,
+  Play,
+  Pencil,
+  ClipboardPaste,
+  X,
+  Search,
+  RefreshCw,
+  ArrowUp,
+  File,
+  Columns2,
+  Trash2,
+  FolderOpen,
+} from "lucide-react";
+import "./style.css";
+const icons = {
+  Folder,
+  Files,
+  HardDrive,
+  Monitor,
+  GitBranch,
+  Box,
+  Cloud,
+  Database,
+  Rocket,
+  Star,
+  Server,
+  Globe,
+  Shell,
+};
+const { call } = window.bridge,
+  uid = () => crypto.randomUUID(),
+  terms = new Map();
+const error = (e) => alert(e.message.replace(/^.*?Error: /, ""));
+window.onunhandledrejection = (e) => error(e.reason);
+window.bridge.output((id, s, done) => {
+  let t = terms.get(id);
+  if (t) {
+    t.write(s);
+    if (done) t.dead = true;
+  }
+});
+function Console({ id, pid, visible, location }) {
+  const ref = useRef();
+  useEffect(() => {
+    const t = new Terminal({
+      fontFamily: "Menlo, monospace",
+      fontSize: 13,
+      lineHeight: 1.32,
+      cursorBlink: true,
+      theme: {
+        background: "#101217",
+        foreground: "#e4e6ee",
+        cursor: "#ab98ff",
+      },
+    });
+    terms.set(id, t);
+    const fit = new FitAddon();
+    t.loadAddon(fit);
+    t.open(ref.current);
+    fit.fit();
+    call("open", id, pid, t.cols, t.rows, location).catch((e) => {
+      t.dead = true;
+      t.writeln(e.message);
+    });
+    t.onData((s) => call("input", id, s));
+    const observer = new ResizeObserver(() => {
+      if (ref.current?.clientWidth) {
+        fit.fit();
+        call("resize", id, t.cols, t.rows);
+      }
+    });
+    observer.observe(ref.current);
+    return () => {
+      observer.disconnect();
+      terms.delete(id);
+      call("close", id);
+      t.dispose();
+    };
+  }, []);
+  return <div className="screen" hidden={!visible} ref={ref} />;
+}
+let drag;
+function Pane({ p, start, openPath, revision, refresh, local, toggle }) {
+  const endpoint = local ? "" : p.id;
+  const [selected, select] = use(new Set());
+  const anchor = useRef(null);
+  const [data, set] = use({ items: [] }),
+    [addr, address] = use(start),
+    [menu, popup] = use(),
+    [msg, status] = use(""),
+    serial = useRef(0);
+  const entries = React.useMemo(
+    () =>
+      data.items
+        .slice()
+        .sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name)),
+    [data],
+  );
+  function choose(e, item, index) {
+    if (e.shiftKey && anchor.current !== null) {
+      select(
+        new Set(
+          entries
+            .slice(
+              Math.min(anchor.current, index),
+              Math.max(anchor.current, index) + 1,
+            )
+            .map((i) => i.path),
+        ),
+      );
+      return;
+    }
+    anchor.current = index;
+    const next = new Set(e.metaKey || e.ctrlKey ? selected : []);
+    if (next.has(item.path)) next.delete(item.path);
+    else next.add(item.path);
+    select(next);
+  }
+  async function load(folder) {
+    const seq = ++serial.current;
+    status("Загрузка…");
+    try {
+      const d = await call("files", endpoint, "list", folder);
+      if (seq === serial.current) {
+        set(d);
+        select(new Set());
+        anchor.current = null;
+        address(d.path);
+        status("");
+      }
+    } catch (e) {
+      if (seq === serial.current) status(e.message);
+    }
+  }
+  useEffect(() => {
+    load(data.path || start);
+  }, [revision]);
+  function context(e, item) {
+    e.preventDefault();
+    popup({
+      left: Math.min(innerWidth - 270, e.clientX),
+      top: Math.min(innerHeight - 100, e.clientY),
+      item,
+    });
+  }
+  async function drop(e, target) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!drag || drag.pid !== p.id || !target) return;
+    const { items, local: fromLocal } = drag;
+    const results = await Promise.allSettled(
+      items.map(({ name, path }) =>
+        call("transfer", p.id, fromLocal, path, target, name, local),
+      ),
+    );
+    refresh();
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
+  }
+  return (
+    <div className="pane">
+      <div className="row">
+        {p.host && (
+          <button title="Переключить расположение" onClick={toggle}>
+            {local ? "Mac" : "SSH"}
+          </button>
+        )}
+        <button disabled={!data.parent} onClick={() => load(data.parent)}>
+          <ArrowUp />
+        </button>
+        <input
+          value={addr}
+          onChange={(e) => address(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && load(addr)}
+          onContextMenu={(e) => context(e, { path: addr, dir: true })}
+        />
+        <button onClick={() => load(addr)}>
+          <RefreshCw />
+        </button>
+      </div>
+      <div
+        className="listing"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            select(new Set());
+            anchor.current = null;
+          }
+        }}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => drop(e, data.path)}
+      >
+        {msg && <small>{msg}</small>}
+        {entries.map((i, index) => (
+          <div
+            className={"entry" + (selected.has(i.path) ? " selected" : "")}
+            onClick={(e) => choose(e, i, index)}
+            key={i.name}
+            draggable
+            onDragStart={(e) => {
+              const items = selected.has(i.path)
+                ? entries.filter((entry) => selected.has(entry.path))
+                : [i];
+              drag = { items, pid: p.id, local };
+              e.dataTransfer.setData("text/plain", i.path);
+              e.dataTransfer.effectAllowed = "copy";
+            }}
+            onDragEnd={() => (drag = null)}
+            onDrop={i.dir ? (e) => drop(e, i.path) : undefined}
+            onDoubleClick={() => i.dir && load(i.path)}
+            onContextMenu={(e) => context(e, i)}
+          >
+            {i.dir ? <Folder /> : <File />}
+            {i.name}
+          </div>
+        ))}
+      </div>
+      {menu && (
+        <div
+          className="back clear"
+          onClick={() => popup(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            popup(null);
+          }}
+        >
+          <div className="menu" style={menu}>
+            {menu.item.dir && (
+              <button onClick={() => openPath(menu.item.path, local)}>
+                <Shell />
+                Открыть путь в терминале
+              </button>
+            )}
+            {menu.item.name && (
+              <button
+                className="danger"
+                onClick={async () => {
+                  if (confirm("Удалить навсегда " + menu.item.path + "?")) {
+                    await call(
+                      "files",
+                      endpoint,
+                      "delete",
+                      data.path,
+                      "",
+                      menu.item.name,
+                    );
+                    refresh();
+                  }
+                }}
+              >
+                <Trash2 />
+                Удалить
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+function Workspace({ p, cards, edit, active }) {
+  const paths = useRef({});
+  function openPath(folder, local) {
+    const key = uid();
+    paths.current[key] = { folder, local };
+    setTabs([...tabs, key]);
+    select(key);
+  }
+  const [locations, locate] = use([false, true]);
+  const [tabs, setTabs] = use(() => [uid()]),
+    [tab, select] = use(tabs[0]),
+    [mode, panes] = use(0),
+    [revision, bump] = use(0),
+    [q, search] = use(""),
+    [filter, choose] = use("Все"),
+    [height, size] = use(260);
+  function send(code, execute, card) {
+    const t = terms.get(tab);
+    if (/[\x00-\x1f]/.test(code)) return alert("Недопустимые символы в пути");
+    if (!t || t.dead) return alert("Откройте новую вкладку терминала");
+    if (paths.current[tab]?.local && card.pid)
+      return alert("Для команды SSH-проекта выберите вкладку SSH");
+    if (
+      !paths.current[tab]?.local &&
+      execute &&
+      card &&
+      p.auto &&
+      /^sudo\s+/.test(code)
+    ) {
+      t.writeln("\r\n[sudo · " + (p.folder || "~") + "]");
+      call("sudo", p.id, card.id)
+        .then((s) => t.writeln(s.replaceAll("\n", "\r\n") || "Готово"))
+        .catch((e) => t.writeln(e.message));
+    } else if (execute) call("input", tab, code + "\r");
+    else t.paste(code);
+    t.focus();
+  }
+  const [selected, setGroup] = use("");
+  const groups = [
+    ...new Set(
+      cards
+        .filter((c) => !c.pid || c.pid === p.id)
+        .map((c) => c.group)
+        .filter(Boolean),
+    ),
+  ].sort();
+  const group = groups.includes(selected) ? selected : "";
+  const shown = cards.filter(
+    (c) =>
+      (!c.pid || c.pid === p.id) &&
+      (filter === "Все" || Boolean(c.pid) === (filter === "Проект")) &&
+      (!group || group === c.group) &&
+      [c.name, c.desc, c.code, c.group]
+        .join(" ")
+        .toLowerCase()
+        .includes(q.toLowerCase()),
+  );
+  return (
+    <main hidden={!active}>
+      <header>
+        <div>
+          <h2>{p.name}</h2>
+          <small>
+            {p.host || "Локальный"} · {p.folder || "~"}
+          </small>
+        </div>
+        <span className="grow" />
+        <button
+          className={mode ? "on" : ""}
+          onClick={() => panes(mode ? 0 : 1)}
+        >
+          <FolderOpen />
+          Проводник
+        </button>
+        <button
+          title="Настройки проекта"
+          onClick={() => edit({ project: true, ...p })}
+        >
+          <Settings />
+        </button>
+      </header>
+      <section>
+        <div className="row">
+          <h3>Команды</h3>
+          <span className="grow" />
+          <label className="search">
+            <Search />
+            <input
+              placeholder="Поиск команд"
+              value={q}
+              onChange={(e) => search(e.target.value)}
+            />
+          </label>
+          <button
+            className="primary"
+            onClick={() =>
+              edit({
+                pid: filter === "Общие" ? "" : p.id,
+                icon: "Shell",
+                group,
+              })
+            }
+          >
+            <Plus />
+            Команда
+          </button>
+        </div>
+        <div className="filters">
+          {["Все", "Проект", "Общие"].map((f) => (
+            <button
+              key={f}
+              className={filter === f ? "on" : ""}
+              onClick={() => choose(f)}
+            >
+              {f}
+            </button>
+          ))}
+          {groups.length > 0 && (
+            <select
+              aria-label="Группа команд"
+              value={group}
+              onChange={(e) => setGroup(e.target.value)}
+            >
+              <option value="">Все группы</option>
+              {groups.map((g) => (
+                <option key={g}>{g}</option>
+              ))}
+            </select>
+          )}
+        </div>
+        <div className="grid">
+          {shown.map((c) => {
+            const Icon = icons[c.icon];
+            return (
+              <article key={c.id}>
+                <div className="row">
+                  <b className={"badge " + c.icon}>
+                    <Icon />
+                  </b>
+                  <strong>{c.name}</strong>
+                  <span className="grow" />
+                  {!c.pid && <Globe aria-label="Общая" />}
+                  <button title="Редактировать" onClick={() => edit(c)}>
+                    <Pencil />
+                  </button>
+                </div>
+                <p>
+                  {c.group && <em>{c.group} · </em>}
+                  {c.desc}
+                </p>
+                <pre>{c.code}</pre>
+                <div className="row">
+                  <button onClick={() => send(c.code, false, c)}>
+                    <ClipboardPaste />
+                    Вставить
+                  </button>
+                  <button className="run" onClick={() => send(c.code, true, c)}>
+                    <Play />
+                    Выполнить
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+        {!shown.length && <p>Здесь пока нет команд</p>}
+      </section>
+      {!!mode && (
+        <div className="explorer">
+          <div className="row">
+            <strong>Проводник</strong>
+            <span className="grow" />
+            <button
+              title="Две панели"
+              className={mode === 2 ? "on" : ""}
+              onClick={() => panes(mode === 2 ? 1 : 2)}
+            >
+              <Columns2 />
+            </button>
+            <button onClick={() => panes(0)}>
+              <X />
+            </button>
+          </div>
+          <div className="panels">
+            {Array.from({ length: mode }, (_, i) => (
+              <Pane
+                key={i + "-" + locations[i]}
+                local={!!p.host && locations[i]}
+                toggle={() =>
+                  locate(locations.map((v, j) => (i === j ? !v : v)))
+                }
+                p={p}
+                start={p.host && locations[i] ? "~" : p.folder || "~"}
+                openPath={openPath}
+                revision={revision}
+                refresh={() => bump((n) => n + 1)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+      <footer style={{ height }}>
+        <div
+          className="handle"
+          onPointerDown={(e) => e.target.setPointerCapture(e.pointerId)}
+          onPointerMove={(e) => {
+            if (e.buttons) size(Math.max(130, innerHeight - e.clientY));
+          }}
+        />
+        <div className="tabs">
+          {tabs.map((id, i) => (
+            <button
+              key={id}
+              className={tab === id ? "on" : ""}
+              onClick={() => select(id)}
+            >
+              <Shell />
+              {paths.current[id]?.local ? "Mac" : "Терминал"} {i + 1}
+              <X
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const rest = tabs.filter((x) => x !== id);
+                  if (!rest.length) rest.push(uid());
+                  setTabs(rest);
+                  if (tab === id) select(rest.at(-1));
+                }}
+              />
+            </button>
+          ))}
+          <button
+            title="Новая вкладка"
+            onClick={() => {
+              const id = uid();
+              setTabs([...tabs, id]);
+              select(id);
+            }}
+          >
+            <Plus />
+          </button>
+        </div>
+        {tabs.map((id) => (
+          <Console
+            location={paths.current[id]}
+            key={id}
+            pid={p.id}
+            id={id}
+            visible={tab === id}
+          />
+        ))}
+      </footer>
+    </main>
+  );
+}
+function App({ initial }) {
+  const [db, set] = use(initial),
+    [id, select] = use(initial.projects[0].id),
+    [opened, open] = use([id]),
+    [form, edit] = use(null);
+  const { projects, cards } = db;
+  function activate(key) {
+    select(key);
+    if (!opened.includes(key)) open([...opened, key]);
+  }
+  function field(key, placeholder = "", required = false, type = "text") {
+    return (
+      <input
+        type={type}
+        required={required}
+        placeholder={placeholder}
+        value={form[key] || ""}
+        onChange={(e) => edit({ ...form, [key]: e.target.value })}
+      />
+    );
+  }
+  async function save(remove = false) {
+    const { project, password, clear, remote, ...item } = form;
+    item.id ||= uid();
+    if (!remove && item.code && /[\x00-\x1f]/.test(item.code))
+      return alert("Проверьте управляющие символы");
+    if (!remove && !item.name?.trim()) return alert("Введите название");
+    const key = project ? "projects" : "cards";
+    if (project && !remote)
+      Object.assign(item, { host: "", key: "", port: "" });
+    if (
+      project &&
+      form.id &&
+      (remove ||
+        ["folder", "host", "key", "port"].some(
+          (k) =>
+            (form[k] || "") !==
+            (projects.find((p) => p.id === item.id)[k] || ""),
+        )) &&
+      !confirm("Вкладки этого проекта закроются. Продолжить?")
+    )
+      return;
+    const next = {
+      projects,
+      cards,
+      [key]: remove
+        ? db[key].filter((x) => x.id !== item.id)
+        : form.id
+          ? db[key].map((x) => (x.id === item.id ? item : x))
+          : [...db[key], item],
+    };
+    if (remove && project) next.cards = cards.filter((c) => c.pid !== item.id);
+    const saved = await call(
+      "update",
+      next,
+      { id: item.id, value: password },
+      clear ? item.id : null,
+    );
+    set(saved);
+    edit(null);
+    if (project) activate(remove ? saved.projects[0].id : item.id);
+  }
+  const remote = form?.remote ?? !!form?.host;
+  const show = (f) => edit({ ...f, remote: !!f.host });
+  return (
+    <>
+      <aside>
+        <h2>
+          <b className="logo">
+            <Shell />
+          </b>
+          t-launcher
+        </h2>
+        <div className="row caption">
+          ПРОЕКТЫ
+          <span className="grow" />
+          <button
+            title="Создать проект"
+            onClick={() => edit({ project: true, folder: "~" })}
+          >
+            <Plus />
+          </button>
+        </div>
+        {projects.map((p) => (
+          <button
+            className={p.id === id ? "on" : ""}
+            key={p.id}
+            onClick={() => activate(p.id)}
+          >
+            {p.host ? <Server /> : <Monitor />}
+            <span>{p.name}</span>
+          </button>
+        ))}
+        <button
+          className="new"
+          onClick={() => edit({ project: true, folder: "~" })}
+        >
+          <Plus />
+          Новый проект
+        </button>
+      </aside>
+      {projects
+        .filter((p) => opened.includes(p.id))
+        .map((p) => (
+          <Workspace
+            key={JSON.stringify([p.id, p.host, p.folder, p.key, p.port])}
+            p={p}
+            cards={cards}
+            active={p.id === id}
+            edit={show}
+          />
+        ))}
+      {form && (
+        <div className="back">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              save();
+            }}
+            onKeyDown={(e) => e.key === "Escape" && edit(null)}
+          >
+            <div className="row">
+              <h2>
+                {form.project
+                  ? form.id
+                    ? "Настройки проекта"
+                    : "Новый проект"
+                  : form.id
+                    ? "Изменить команду"
+                    : "Новая команда"}
+              </h2>
+              <span className="grow" />
+              <button type="button" onClick={() => edit(null)}>
+                <X />
+              </button>
+            </div>
+            <label>Название{field("name", "", true)}</label>
+            {form.project ? (
+              <>
+                <label>
+                  Подключение
+                  <select
+                    value={remote ? "ssh" : "local"}
+                    onChange={(e) =>
+                      edit({ ...form, remote: e.target.value === "ssh" })
+                    }
+                  >
+                    <option value="local">Локальное</option>
+                    <option value="ssh">SSH</option>
+                  </select>
+                </label>
+                {remote && (
+                  <>
+                    <label>
+                      Хост или псевдоним из ~/.ssh/config
+                      <input
+                        list="hosts"
+                        required
+                        placeholder="user@server"
+                        value={form.host || ""}
+                        onChange={(e) =>
+                          edit({ ...form, host: e.target.value })
+                        }
+                      />
+                    </label>
+                    <datalist id="hosts">
+                      {initial.hosts.map((h) => (
+                        <option key={h}>{h}</option>
+                      ))}
+                    </datalist>
+                    <label>Порт{field("port", "Из настроек SSH")}</label>
+                    <label>
+                      Ключ SSH
+                      <input
+                        list="keys"
+                        placeholder="Автоматически"
+                        value={form.key || ""}
+                        onChange={(e) => edit({ ...form, key: e.target.value })}
+                      />
+                    </label>
+                    <datalist id="keys">
+                      {initial.keys.map((h) => (
+                        <option key={h}>{h}</option>
+                      ))}
+                    </datalist>
+                  </>
+                )}
+                <label>
+                  Рабочая папка
+                  <div className="row">
+                    {field("folder", "~")}
+                    {!remote && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const folder = await call("pick");
+                          if (folder) edit({ ...form, folder });
+                        }}
+                      >
+                        <FolderOpen />
+                      </button>
+                    )}
+                  </div>
+                </label>
+                <label>
+                  Пароль sudo
+                  {field(
+                    "password",
+                    form.hasSecret
+                      ? "Сохранён · введите для замены"
+                      : "Необязательно",
+                    false,
+                    "password",
+                  )}
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!form.auto}
+                    onChange={(e) => edit({ ...form, auto: e.target.checked })}
+                  />{" "}
+                  Использовать пароль для карточек sudo
+                </label>
+                {form.hasSecret && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      onChange={(e) =>
+                        edit({ ...form, clear: e.target.checked })
+                      }
+                    />{" "}
+                    Удалить пароль
+                  </label>
+                )}
+                <small>
+                  При смене SSH-подключения сохранённый пароль удаляется.
+                </small>
+              </>
+            ) : (
+              <>
+                <label>
+                  Группа
+                  <input
+                    list="groups"
+                    placeholder="Например, Git"
+                    value={form.group || ""}
+                    onChange={(e) => edit({ ...form, group: e.target.value })}
+                  />
+                </label>
+                <datalist id="groups">
+                  {[
+                    ...new Set(
+                      cards
+                        .filter((c) => !c.pid || c.pid === id)
+                        .map((c) => c.group)
+                        .filter(Boolean),
+                    ),
+                  ].map((g) => (
+                    <option key={g}>{g}</option>
+                  ))}
+                </datalist>
+                <label>Описание{field("desc")}</label>
+                <label>
+                  Команда{field("code", "Например, git status", true)}
+                </label>
+                <div className="row wrap">
+                  {Object.entries(icons).map(([icon, I]) => (
+                    <button
+                      type="button"
+                      title={icon}
+                      key={icon}
+                      className={form.icon === icon ? "on" : ""}
+                      onClick={() => edit({ ...form, icon })}
+                    >
+                      <I />
+                    </button>
+                  ))}
+                </div>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!form.pid}
+                    onChange={(e) =>
+                      edit({ ...form, pid: e.target.checked ? "" : id })
+                    }
+                  />{" "}
+                  Показывать во всех проектах
+                </label>
+              </>
+            )}
+            <div className="row">
+              {form.id && (!form.project || projects.length > 1) && (
+                <button
+                  className="danger"
+                  type="button"
+                  onClick={() =>
+                    confirm(
+                      form.project
+                        ? "Удалить проект с его карточками?"
+                        : "Удалить карточку?",
+                    ) && save(true)
+                  }
+                >
+                  <Trash2 />
+                  Удалить
+                </button>
+              )}
+              <span className="grow" />
+              <button className="primary">Сохранить</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}
+call("init").then((initial) =>
+  createRoot(document.querySelector("#root")).render(<App initial={initial} />),
+);

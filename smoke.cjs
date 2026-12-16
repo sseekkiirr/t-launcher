@@ -1,0 +1,369 @@
+const { app } = require("electron"),
+  fs = require("fs");
+if (!process.env.T_LAUNCHER_TEST_PROFILE) {
+  console.error("Run smoke tests with node run-smoke.cjs");
+  app.exit(1);
+  return;
+}
+app.setPath("userData", process.env.T_LAUNCHER_TEST_PROFILE);
+const tmp = app.getPath("userData");
+fs.mkdirSync(tmp + "/mock");
+fs.mkdirSync(tmp + "/source");
+fs.mkdirSync(tmp + "/source/nested");
+fs.writeFileSync(tmp + "/source/nested/test", "round trip");
+fs.writeFileSync(
+  tmp + "/mock/ssh",
+  `#!/bin/sh
+while [ "$#" -gt 1 ]; do shift; done
+exec /bin/sh -c "$1"
+`,
+  { mode: 0o700 },
+);
+app.on("browser-window-created", (_, win) => {
+  const wc = win.webContents;
+  wc.on("console-message", (_, d) => console.log(d.message));
+  wc.once("did-finish-load", async () => {
+    try {
+      await new Promise((r) => setTimeout(r, 1500));
+      const result = await wc.executeJavaScript(`(async()=>{
+ const click=s=>document.querySelector(s).click()
+ click('.run')
+ await new Promise(r=>setTimeout(r,800))
+ const requireHome=${JSON.stringify(require("os").homedir())}; const lines=document.querySelector('.xterm-rows').innerText
+ click('header button')
+ click('[title="Новая вкладка"]')
+ await new Promise(r=>setTimeout(r,800))
+ click('[title="Две панели"]')
+ await new Promise(r=>setTimeout(r,800))
+ const result=[document.querySelectorAll('article').length,lines.includes(requireHome),document.querySelectorAll('.screen').length,document.querySelectorAll('.pane').length,document.querySelectorAll('.entry').length>0]
+ const tick=()=>new Promise(r=>setTimeout(r,200))
+ const type=async(el,value)=>{
+ Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value)
+ el.dispatchEvent(new Event('input',{bubbles:true}))
+ await tick()
+ }
+ click('.new')
+ await tick()
+ await type(document.querySelector('form input'),'Demo')
+ click('form .primary')
+ await tick()
+ result.push(document.querySelectorAll('main:not([hidden]) article').length)
+ click('main:not([hidden]) section .primary')
+ await tick()
+ await type(document.querySelector('form input'),'Demo command')
+ await type(document.querySelector('form input[list=groups]'),'Demo group')
+ await type(document.querySelector('form input[placeholder*=git]'),'pwd')
+ click('form .primary')
+ await tick()
+ result.push(document.querySelectorAll('main:not([hidden]) article').length)
+ click('aside>button')
+ await tick()
+ result.push(document.querySelectorAll('main:not([hidden]) article').length,document.querySelectorAll('main:not([hidden]) .screen').length)
+ return result
+ })()`);
+      process.env.PATH = tmp + "/mock:" + process.env.PATH;
+      await wc.executeJavaScript(`(async()=>{
+        const {call}=window.bridge
+        const db=await call('init')
+        db.projects.push({id:'mock',host:'mock.invalid',name:'Mock'})
+        await call('update',db)
+        const tmp=${JSON.stringify(tmp)}
+        await call('transfer','mock',true,tmp+'/source',tmp,'remote',false)
+        await call('transfer','mock',false,tmp+'/remote',tmp,'returned',true)
+      })()`);
+      require("node:assert").strictEqual(
+        fs.readFileSync(tmp + "/returned/nested/test", "utf8"),
+        "round trip",
+      );
+      const assert = require("node:assert/strict");
+      const { dialog } = require("electron");
+      let prompts = 0;
+      dialog.showMessageBox = async (_, opts) => {
+        assert.ok(opts.checkboxLabel);
+        assert.deepEqual(opts.buttons, [
+          "Пропустить",
+          "Заменить",
+          "Отменить копирование",
+        ]);
+        return { response: prompts++ === 0 ? 0 : 1, checkboxChecked: true };
+      };
+      for (const dir of ["source", "remote", "returned"]) {
+        fs.writeFileSync(tmp + "/" + dir + "/nested/second", dir);
+      }
+      fs.writeFileSync(tmp + "/source/nested/test", "changed");
+      await wc.executeJavaScript(`(async()=>{
+        const tmp=${JSON.stringify(tmp)}
+        await window.bridge.call('transfer','mock',true,tmp+'/source',tmp,'remote',false)
+        await window.bridge.call('transfer','mock',false,tmp+'/remote',tmp,'returned',true)
+        await window.bridge.call('transfer','mac',false,tmp+'/source',tmp,'returned',false)
+      })()`);
+      assert.equal(prompts, 3);
+      assert.equal(
+        fs.readFileSync(tmp + "/remote/nested/second", "utf8"),
+        "remote",
+      );
+      assert.equal(
+        fs.readFileSync(tmp + "/returned/nested/test", "utf8"),
+        "changed",
+      );
+      // Skip existing large files in both directions but still copy new siblings.
+      dialog.showMessageBox = async () => ({
+        response: 0,
+        checkboxChecked: true,
+      });
+      fs.writeFileSync(tmp + "/source/nested/test", Buffer.alloc(4194304, 1));
+      fs.writeFileSync(tmp + "/source/new.txt", "new");
+      await wc.executeJavaScript(`(async()=>{
+        const tmp=${JSON.stringify(tmp)}
+        await window.bridge.call('transfer','mock',true,tmp+'/source',tmp,'remote',false)
+        await window.bridge.call('transfer','mock',false,tmp+'/remote',tmp,'returned',true)
+      })()`);
+      assert.equal(
+        fs.readFileSync(tmp + "/remote/nested/test", "utf8"),
+        "round trip",
+      );
+      assert.equal(
+        fs.readFileSync(tmp + "/returned/nested/test", "utf8"),
+        "changed",
+      );
+      assert.equal(fs.readFileSync(tmp + "/returned/new.txt", "utf8"), "new");
+      // Slow the mock receiver enough to observe the UI during a real stream.
+      fs.writeFileSync(
+        tmp + "/mock/ssh",
+        `#!/usr/bin/env python3
+import os,sys
+cmd=sys.argv[-1].replace("dst.write(chunk)", "time.sleep(0.1); dst.write(chunk)")
+os.execl("/bin/sh","sh","-c",cmd)
+`,
+      );
+      fs.mkdirSync(tmp + "/cancel");
+      fs.writeFileSync(tmp + "/cancel/old", "preserved");
+      dialog.showMessageBox = async () => ({
+        response: 1,
+        checkboxChecked: true,
+      });
+      fs.mkdirSync(tmp + "/queue-test");
+      const sequence = await wc.executeJavaScript(`(async()=>{
+        const tmp=${JSON.stringify(tmp)}
+        const {call}=window.bridge
+        const wait=async predicate=>{
+          for(let i=0;i<150;i++){
+            await new Promise(r=>setTimeout(r,30))
+            if(await predicate())return
+          }
+          throw Error("Queue timeout "+document.querySelector("#transfers").innerText)
+        }
+        const toggle=()=>document.querySelector(".queueToggle").click()
+        const setLimit=n=>{
+          const select=document.querySelector(".queueBar select")
+          select.value=String(n)
+          select.dispatchEvent(new Event("change",{bubbles:true}))
+        }
+        toggle()
+        setLimit(1)
+        await wait(async()=>{const s=await call("queueState");return s.paused&&s.limit===1})
+        const results=[]
+        const tasks=["a","b","c"].map(name=>call("transfer","mock",true,tmp+"/source/nested/test",tmp+"/queue-test",name,false).then(()=>results.push(name)))
+        const rows=()=>[...document.querySelectorAll(".transfer.queued")]
+        await wait(()=>rows().length===3)
+        const ids=rows().map(row=>row.dataset.job)
+        const state=()=>call("queueState")
+        rows()[2].querySelector('[title="Выше"]').click()
+        await wait(async()=>(await state()).order[1]===ids[2])
+        rows()[1].querySelector('[title="Выше"]').click()
+        await wait(async()=>(await state()).order[0]===ids[2])
+        rows()[2].querySelector(".pause").click()
+        toggle()
+        await wait(async()=>{const s=await state();return s.running.length===1&&s.running[0]===ids[2]&&document.querySelector(".transfer.copying progress")?.value>0})
+        setLimit(2)
+        await wait(()=>document.querySelectorAll(".transfer.copying").length===2)
+        toggle()
+        await wait(async()=>{const s=await state();return s.paused&&!s.running.length&&rows().length===2})
+        setLimit(1)
+        toggle()
+        await wait(()=>results.length===2)
+        await wait(()=>!!document.querySelector(".transfer.paused .resume"))
+        document.querySelector(".transfer.paused .resume").click()
+        await Promise.all(tasks)
+        return results
+      })()`);
+      assert.deepEqual(sequence, ["c", "a", "b"]);
+      for (const name of sequence)
+        assert.deepEqual(
+          fs.readFileSync(tmp + "/queue-test/" + name),
+          fs.readFileSync(tmp + "/source/nested/test"),
+        );
+      console.log(
+        "Queue order, concurrency, global and individual pause passed",
+        sequence,
+      );
+      const cancelled = await wc.executeJavaScript(`(async()=>{
+        const tmp=${JSON.stringify(tmp)}
+        const task=window.bridge.call("transfer","mock",true,tmp+"/source/nested/test",tmp+"/cancel","old",false)
+        for(let i=0;i<100;i++){
+          await new Promise(r=>setTimeout(r,40))
+          const row=document.querySelector(".transfer.copying")
+          if(row && row.innerText.includes("Осталось ≈") && row.innerText.includes("МБ/с")){
+            const percent=row.querySelector("progress").value
+            if(percent<=0||percent>=100) continue
+            row.querySelector(".danger").click()
+            return (await task).cancelled
+          }
+        }
+        return false
+      })()`);
+      assert.equal(cancelled, true);
+      assert.deepEqual(fs.readdirSync(tmp + "/cancel"), ["old"]);
+      assert.equal(fs.readFileSync(tmp + "/cancel/old", "utf8"), "preserved");
+      console.log("Progress, ETA, cancellation and cleanup passed");
+      const pauseResult = await wc.executeJavaScript(`(async()=>{
+        const tmp=${JSON.stringify(tmp)}
+        const task=window.bridge.call("transfer","mock",true,tmp+"/source/nested/test",tmp+"/cancel","old",false)
+        const wait=async (query)=>{
+          for(let i=0;i<140;i++){
+            await new Promise(r=>setTimeout(r,40))
+            const row=document.querySelector(query)
+            if(row && row.querySelector("progress").value>0)return row
+          }
+          throw Error(query+" "+document.querySelector("#transfers").innerText)
+        }
+        const row=await wait(".transfer.copying")
+        row.querySelector(".pause").click()
+        const paused=await wait(".transfer.paused")
+        const before=paused.querySelector("progress").value
+        paused.querySelector(".resume").click()
+        const next=await wait(".transfer.copying")
+        const after=next.querySelector("progress").value
+        await task
+        return [before,after]
+      })()`);
+      assert.ok(pauseResult[1] >= pauseResult[0]);
+      assert.deepEqual(
+        fs.readFileSync(tmp + "/cancel/old"),
+        fs.readFileSync(tmp + "/source/nested/test"),
+      );
+      assert.deepEqual(fs.readdirSync(tmp + "/cancel"), ["old"]);
+      console.log("Pause/resume passed", pauseResult);
+      // Cut the first download after 1 MiB and measure the next sender stream.
+      fs.writeFileSync(
+        tmp + "/mock/ssh",
+        `#!/usr/bin/env python3
+import os,sys,subprocess
+base=os.path.dirname(__file__)
+marker=base+'/dropped'
+first=not os.path.exists(marker)
+child=subprocess.Popen(['/bin/sh','-c',sys.argv[-1]],stdout=subprocess.PIPE)
+count=0
+if first:
+    while True:
+        line=child.stdout.readline()
+        if not line: sys.exit(1)
+        sys.stdout.buffer.write(line)
+        sys.stdout.buffer.flush()
+        if line.startswith(b'["manifest"'): break
+    sys.stdout.buffer.write(child.stdout.read(1048576))
+    sys.stdout.buffer.flush()
+    open(marker,'w').close()
+    child.kill()
+    sys.exit(255)
+while True:
+    data=child.stdout.read1(65536)
+    if not data: break
+    sys.stdout.buffer.write(data)
+    sys.stdout.buffer.flush()
+    count+=len(data)
+open(base+'/bytes','w').write(str(count))
+sys.exit(child.wait())
+`,
+      );
+      await wc.executeJavaScript(`(async()=>{
+        const tmp=${JSON.stringify(tmp)}
+        const task=window.bridge.call("transfer","mock",false,tmp+"/source/nested/test",tmp+"/cancel","download",true)
+        for(let i=0;i<150;i++){
+          await new Promise(r=>setTimeout(r,40))
+          const btn=document.querySelector(".transfer.interrupted .resume")
+          if(btn){btn.click();return await task}
+        }
+        throw Error("No interrupted state")
+      })()`);
+      const count = Number(fs.readFileSync(tmp + "/mock/bytes", "utf8"));
+      assert.ok(count >= 3145728 && count < 3146752);
+      assert.deepEqual(
+        fs.readFileSync(tmp + "/cancel/download"),
+        fs.readFileSync(tmp + "/source/nested/test"),
+      );
+      assert.deepEqual(fs.readdirSync(tmp + "/cancel").sort(), [
+        "download",
+        "old",
+      ]);
+      console.log("Disconnect recovery passed. Retry bytes:", count);
+      console.log("Mock SSH round trip passed", result);
+      assert.equal(result.join(), "4,true,2,2,true,2,3,4,2");
+      assert.deepEqual(fs.readdirSync(tmp + "/transfers"), []);
+      const ssh = tmp + "/mock/ssh";
+      fs.writeFileSync(
+        ssh,
+        fs
+          .readFileSync(ssh, "utf8")
+          .replace(
+            "sys.argv[-1]",
+            'sys.argv[-1].replace("dst.write(chunk)", "time.sleep(0.22); dst.write(chunk)")',
+          ),
+      );
+      fs.writeFileSync(tmp + "/cancel/restart", "original");
+      await wc.executeJavaScript(`(async()=>{
+        const tmp=${JSON.stringify(tmp)}
+        window.bridge.call("transfer","mock",false,tmp+"/source/nested/test",tmp+"/cancel","restart",true)
+        for(let i=0;i<120;i++){
+          await new Promise(r=>setTimeout(r,40))
+          const bar=document.querySelector(".transfer.copying progress")
+          if(bar && bar.value>20 && bar.value<80)return
+        }
+        throw Error("Restart test did not reach mid-transfer")
+      })()`);
+      fs.mkdirSync(tmp + "/multi");
+      fs.mkdirSync(tmp + "/out");
+      fs.writeFileSync(tmp + "/multi/one", "1");
+      fs.writeFileSync(tmp + "/multi/two", "2");
+      await wc.executeJavaScript(`(async()=>{
+        const tmp=${JSON.stringify(tmp)}
+        const tick=()=>new Promise(r=>setTimeout(r,90))
+        const panes=[...document.querySelectorAll("main:not([hidden]) .pane")]
+        for(const [index,pane] of panes.entries()){
+          const input=pane.querySelector("input")
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,tmp+(index?"/out":"/multi"))
+          input.dispatchEvent(new Event("input",{bubbles:true}))
+          await tick()
+          input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))
+        }
+        await new Promise(r=>setTimeout(r,550))
+        const entries=[...panes[0].querySelectorAll(".entry")]
+        if(entries.map(e=>e.textContent).join()!=="one,two"||panes[1].querySelector(".entry")||panes[1].querySelector("small"))throw Error("Test folder not loaded")
+        entries[0].click()
+        await tick()
+        entries[1].dispatchEvent(new MouseEvent("click",{bubbles:true,metaKey:true}))
+        await tick()
+        const drag=(start,end)=>{
+          const dataTransfer=new DataTransfer()
+          for(const [event,target] of [["dragstart",start],["dragover",end],["drop",end],["dragend",start]]){
+            target.dispatchEvent(new DragEvent(event,{bubbles:true,cancelable:true,dataTransfer}))
+          }
+        }
+        drag(entries[0],panes[1].querySelector(".listing"))
+        await tick()
+        const rows=[...document.querySelectorAll(".transfer.queued")]
+        if(rows.length!==2)throw Error("Expected two waiting files")
+        drag(rows[1].querySelector(".grip"),rows[0])
+        await tick()
+        if(document.querySelector(".transfer.queued strong").textContent!=="two")throw Error("Drag order lost")
+      })()`);
+      assert.deepEqual(fs.readdirSync(tmp + "/out"), []);
+      win.close();
+    } catch (e) {
+      console.error(e);
+      app.exit(1);
+    }
+  });
+});
+require("./main.cjs");
+setTimeout(() => app.exit(2), 65000);

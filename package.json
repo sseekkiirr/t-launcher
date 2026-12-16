@@ -1,0 +1,24 @@
+{
+  "name": "t-launcher",
+  "version": "0.1.0",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "build": "vite build --base=./",
+    "dev": "npm run build && npm start",
+    "test": "npm run build && python3 test_files.py && node run-smoke.cjs"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "electron": "^45.7.0",
+    "lucide-react": "^1.93.0",
+    "node-pty": "^1.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.4"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3"
+  }
+}
