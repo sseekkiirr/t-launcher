@@ -21,7 +21,7 @@ if (fs.existsSync(helper) && !(fs.statSync(helper).mode & 0o100))
   fs.chmodSync(helper, 0o755);
 const home = os.homedir(),
   sshDir = path.join(home, ".ssh");
-const fileCode = fs.readFileSync(path.join(__dirname, "files.py"), "utf8");
+const storage = require("./storage.cjs");
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 const sessions = new Map();
 let win, state, file;
@@ -209,25 +209,7 @@ async function transfer(
 ) {
   if (closing) return;
 
-  const code = fs.readFileSync(path.join(__dirname, "transfer.py"), "utf8");
-  function start(local, args) {
-    const params = ["-c", code, JSON.stringify(args)];
-    return local || !p.host
-      ? spawn("python3", params)
-      : spawn("ssh", [
-          "-T",
-          "-o",
-          "BatchMode=yes",
-          "-o",
-          "ConnectTimeout=10",
-          "-o",
-          "ServerAliveInterval=10",
-          "-o",
-          "ServerAliveCountMax=2",
-          ...sshArgs(p),
-          "python3 " + params.map(quote).join(" "),
-        ]);
-  }
+  const remote = p.host ? sshArgs(p) : null;
   const same = fromLocal === toLocal;
   const job = restored?.job ?? randomUUID();
   const choices = new Map(restored?.choices);
@@ -249,6 +231,7 @@ async function transfer(
     toLocal,
     directory: restored?.directory ?? directory,
     children: restored?.children,
+    offsets: restored?.offsets || {},
     progress: restored?.progress || {},
   };
   let lastWrite = 0;
@@ -340,17 +323,15 @@ async function transfer(
     if (!record.directory || record.children) return;
     if (!endpointValid()) throw Error("Параметры подключения изменились");
     if (!scanning)
-      scanning = run(
-        fromLocal ? {} : p,
-        "python3",
-        ["-c", code, JSON.stringify(["inventory", source])],
-        "",
-      )
-        .then((output) => {
+      scanning = storage
+        .withStorage(fromLocal ? null : remote, (io) =>
+          storage.tree(io, source),
+        )
+        .then((tree) => {
           if (cancelled || closing || !queue.jobs.has(job)) return;
-          record.children = JSON.parse(output).map(([path, size]) => ({
+          record.children = [...tree.files].map(([path, info]) => ({
             path,
-            size,
+            size: info.size,
             state: "pending",
           }));
           publish();
@@ -450,158 +431,82 @@ async function transfer(
   };
   async function attempt() {
     included.clear();
-    const batch = pending();
-    const token = randomUUID();
-    const reader = same ? null : start(fromLocal, ["send", source]);
-    const writer = start(toLocal, [
-      record.directory ? "batch" : "receive",
-      folder,
-      name,
-      token,
-      same ? source : null,
-      true,
-      job,
-    ]);
-
-    stop = () => {
-      reader?.stdout.unpipe(writer.stdin);
-      reader?.kill();
-      writer.stdin.end();
-    };
-    const lines = require("node:readline").createInterface({
-      input: writer.stdout,
-    });
-    lines.on("line", async (line) => {
-      try {
-        if (cancelled || paused) return;
-        const [event, dst, incoming, existing, stamp] = JSON.parse(line);
-        if (event === "included") {
-          for (const file of dst) included.add(file);
-          return;
-        }
-        if (event === "progress") {
-          notify("copying", { file: dst, done: incoming, total: existing });
-          return;
-        }
-        if (event === "ready") {
-          committing = true;
-          notify("committing");
-          writer.stdin.end(JSON.stringify([token, "commit"]) + "\n");
-          return;
-        }
-        if (
-          reader &&
-          event === "select" &&
-          typeof dst === "string" &&
-          /^[01]{1,8192}$/.test(dst)
-        ) {
-          reader.stdin.write(line + "\n");
-          return;
-        }
-        if (
-          reader &&
-          ["offsets", "sequence"].includes(event) &&
-          Array.isArray(dst)
-        ) {
-          reader.stdin.write(line + "\n");
-          return;
-        }
-        if (reader && event === "start") {
-          reader.stdin.end('["start"]\n');
-          return;
-        }
-        if (event !== "conflict") throw Error("Unexpected transfer response");
-        const regular = incoming === "файл" && existing === "файл";
-        const key = JSON.stringify([dst, incoming, existing, stamp]);
-        const answer =
-          choices.get(key) ||
-          (await dialog.showMessageBox(win, {
-            type: "question",
-            message: regular ? "Файл уже существует" : "Совпадение имён",
-            detail: [
-              toLocal || !p.host ? "Этот Mac" : p.host,
-              dst,
-              regular
-                ? "Заменить файл в папке назначения?"
-                : "Источник — " +
-                  incoming +
-                  ". В папке назначения — " +
-                  existing +
-                  "." +
-                  (existing === "папка"
-                    ? " При замене папка будет удалена со всем содержимым."
-                    : ""),
-            ].join("\n"),
-            buttons: ["Пропустить", "Заменить", "Отменить копирование"],
-            defaultId: 0,
-            cancelId: 0,
-            ...(regular
-              ? {
-                  checkboxLabel: "Применить ко всем оставшимся файлам",
-                  checkboxChecked: false,
-                }
-              : {}),
-          }));
-        const { response, checkboxChecked } = answer;
-        if (response === 2 || cancelled) return control.cancel();
-        choices.set(key, answer);
-        persist();
-        writer.stdin.write(
-          JSON.stringify([
-            token,
-            response === 1 ? "replace" : "skip",
-            !!checkboxChecked,
-          ]) + "\n",
-        );
-      } catch {
-        writer.stdin.end();
-      }
-    });
-    const wait = (child) =>
-      new Promise((resolve, reject) => {
-        let err = "";
-        child.on("error", reject);
-        child.stderr.on("data", (s) => (err += s));
-        child.on("close", (code) =>
-          code !== 0 ? reject(Error(err || "Передача прервана")) : resolve(),
-        );
-      });
-    reader?.stdin.on("error", () => writer.stdin.end());
-    writer.stdin.on("error", () => reader?.kill());
-    if (record.directory) {
-      writer.stdin.write(JSON.stringify([batch.length, hasPaused()]) + "\n");
-      for (const child of batch)
-        writer.stdin.write(JSON.stringify([child.path]) + "\n");
+    const abort = new AbortController();
+    stop = () => abort.abort();
+    let policy;
+    async function ask(dst, incoming, { kind: existing, stamp }) {
+      if (policy !== undefined && incoming === "файл" && existing === "файл")
+        return policy;
+      const regular = incoming === "файл" && existing === "файл";
+      const key = JSON.stringify([dst, incoming, existing, stamp]);
+      const answer =
+        choices.get(key) ||
+        (await dialog.showMessageBox(win, {
+          type: "question",
+          message: regular ? "Файл уже существует" : "Совпадение имён",
+          detail: [
+            toLocal || !p.host ? "Этот Mac" : p.host,
+            dst,
+            regular
+              ? "Заменить файл в папке назначения?"
+              : "Источник — " +
+                incoming +
+                ". В папке назначения — " +
+                existing +
+                "." +
+                (existing === "папка"
+                  ? " При замене папка будет удалена со всем содержимым."
+                  : ""),
+          ].join("\n"),
+          buttons: ["Пропустить", "Заменить", "Отменить копирование"],
+          defaultId: 0,
+          cancelId: 0,
+          ...(regular
+            ? {
+                checkboxLabel: "Применить ко всем оставшимся файлам",
+                checkboxChecked: false,
+              }
+            : {}),
+        }));
+      const { response, checkboxChecked } = answer;
+      if (response === 2 || cancelled) return control.cancel();
+      choices.set(key, answer);
+      persist();
+      if (regular && checkboxChecked) policy = response === 1;
+      return response === 1;
     }
-    reader?.stdout.pipe(writer.stdin, { end: false });
-    // On sender failure let the receiver see EOF and clean up its staging directory.
-    return Promise.allSettled([
-      reader &&
-        wait(reader).catch((e) => {
-          writer.stdin.end();
-          throw e;
-        }),
-      wait(writer).catch((e) => {
-        reader?.kill();
-        throw e;
-      }),
-    ]).then(([sent, received]) => {
-      if (cancelled || paused) return;
-      if (sent.status === "rejected" && !reader?.signalCode) throw sent.reason;
-      if (received.status === "rejected") throw received.reason;
-      if (sent.status === "rejected") throw sent.reason;
-      if (!committing) throw Error("Передача не завершена");
-    });
+    try {
+      await storage.withStorage(
+        fromLocal && toLocal ? null : remote,
+        (io) =>
+          storage.copy({
+            src: fromLocal ? storage.local : io,
+            dst: toLocal ? storage.local : io,
+            record,
+            signal: abort.signal,
+            ask,
+            include: (rel) => included.add(rel),
+            progress: (data) => notify("copying", data),
+            commit: () => {
+              committing = true;
+              notify("committing");
+            },
+          }),
+        abort.signal,
+      );
+    } catch (e) {
+      if (!paused && !cancelled) throw e;
+    }
   }
   async function discard() {
-    const proc = start(toLocal, ["discard", folder, job]);
-    proc.stdin.end();
-    proc.stdout.resume();
-    proc.stderr.resume();
-    return new Promise((resolve) => {
-      proc.once("error", () => resolve(false));
-      proc.once("close", (code) => resolve(code === 0));
-    });
+    try {
+      await storage.withStorage(toLocal ? null : remote, (io) =>
+        storage.discard(io, folder, job),
+      );
+      return true;
+    } catch {
+      return false;
+    }
   }
   try {
     if (!restored) persist();
@@ -739,15 +644,11 @@ const api = {
     });
     return save({ projects, cards: data.cards });
   },
-  files: async (id, action, folder, src = "", name = "", replace = false) => {
+  files: async (id, action, folder, src = "", name = "") => {
     const p = id ? project(id) : {};
-    const result = await run(
-      p,
-      "python3",
-      ["-c", fileCode],
-      JSON.stringify([action, folder, src, name, replace]),
+    return storage.withStorage(p.host ? sshArgs(p) : null, (io) =>
+      storage.files(io, action, folder, name),
     );
-    return JSON.parse(result);
   },
   open: (id, pid, cols, rows, location) => {
     const p = location?.local ? {} : { ...project(pid) };

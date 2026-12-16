@@ -6,7 +6,7 @@
     "start": "electron .",
     "build": "vite build --base=./",
     "dev": "npm run build && npm start",
-    "test": "npm run build && python3 test_files.py && node run-smoke.cjs"
+    "test": "npm run build && node test-storage.cjs && node run-smoke.cjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
@@ -16,6 +16,7 @@
     "node-pty": "^1.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "ssh2-streams": "^0.4.10",
     "vite": "^8.4.4"
   },
   "devDependencies": {

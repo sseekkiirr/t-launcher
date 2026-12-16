@@ -11,17 +11,16 @@ fs.mkdirSync(tmp + "/mock");
 fs.mkdirSync(tmp + "/source");
 fs.mkdirSync(tmp + "/source/nested");
 fs.writeFileSync(tmp + "/source/nested/test", "round trip");
-fs.writeFileSync(
-  tmp + "/mock/ssh",
-  `#!/bin/sh
-while [ "$#" -gt 1 ]; do shift; done
-exec /bin/sh -c "$1"
-`,
-  { mode: 0o700 },
-);
+fs.copyFileSync(__dirname + "/test-sftp.cjs", tmp + "/mock/ssh");
+fs.chmodSync(tmp + "/mock/ssh", 0o700);
 app.on("browser-window-created", (_, win) => {
   const wc = win.webContents;
-  wc.on("console-message", (_, d) => console.log(d.message));
+  const send = wc.send.bind(wc);
+  wc.send = (event, data, ...args) => {
+    if (event === "transfer-progress" && data.phase === "interrupted")
+      console.log("Interrupted:", data.reason);
+    return send(event, data, ...args);
+  };
   wc.once("did-finish-load", async () => {
     try {
       await new Promise((r) => setTimeout(r, 1500));
@@ -127,15 +126,7 @@ app.on("browser-window-created", (_, win) => {
         "changed",
       );
       assert.equal(fs.readFileSync(tmp + "/returned/new.txt", "utf8"), "new");
-      // Slow the mock receiver enough to observe the UI during a real stream.
-      fs.writeFileSync(
-        tmp + "/mock/ssh",
-        `#!/usr/bin/env python3
-import os,sys
-cmd=sys.argv[-1].replace("dst.write(chunk)", "time.sleep(0.1); dst.write(chunk)")
-os.execl("/bin/sh","sh","-c",cmd)
-`,
-      );
+      fs.writeFileSync(tmp + "/mock/slow", "12");
       fs.mkdirSync(tmp + "/cancel");
       fs.writeFileSync(tmp + "/cancel/old", "preserved");
       dialog.showMessageBox = async () => ({
@@ -333,38 +324,7 @@ os.execl("/bin/sh","sh","-c",cmd)
       );
       assert.deepEqual(fs.readdirSync(tmp + "/cancel"), ["old"]);
       console.log("Pause/resume passed", pauseResult);
-      // Cut the first download after 1 MiB and measure the next sender stream.
-      fs.writeFileSync(
-        tmp + "/mock/ssh",
-        `#!/usr/bin/env python3
-import os,sys,subprocess
-base=os.path.dirname(__file__)
-marker=base+'/dropped'
-first=not os.path.exists(marker)
-child=subprocess.Popen(['/bin/sh','-c',sys.argv[-1]],stdout=subprocess.PIPE)
-count=0
-if first:
-    while True:
-        line=child.stdout.readline()
-        if not line: sys.exit(1)
-        sys.stdout.buffer.write(line)
-        sys.stdout.buffer.flush()
-        if line.startswith(b'["manifest"'): break
-    sys.stdout.buffer.write(child.stdout.read(1048576))
-    sys.stdout.buffer.flush()
-    open(marker,'w').close()
-    child.kill()
-    sys.exit(255)
-while True:
-    data=child.stdout.read1(65536)
-    if not data: break
-    sys.stdout.buffer.write(data)
-    sys.stdout.buffer.flush()
-    count+=len(data)
-open(base+'/bytes','w').write(str(count))
-sys.exit(child.wait())
-`,
-      );
+      fs.writeFileSync(tmp + "/mock/drop", "1");
       await wc.executeJavaScript(`(async()=>{
         const tmp=${JSON.stringify(tmp)}
         const task=window.bridge.call("transfer","mock",false,tmp+"/source/nested/test",tmp+"/cancel","download",true)
@@ -389,16 +349,7 @@ sys.exit(child.wait())
       console.log("Mock SSH round trip passed", result);
       assert.equal(result.join(), "4,true,2,2,true,2,3,4,2");
       assert.deepEqual(fs.readdirSync(tmp + "/transfers"), []);
-      const ssh = tmp + "/mock/ssh";
-      fs.writeFileSync(
-        ssh,
-        fs
-          .readFileSync(ssh, "utf8")
-          .replace(
-            "sys.argv[-1]",
-            'sys.argv[-1].replace("dst.write(chunk)", "time.sleep(0.22); dst.write(chunk)")',
-          ),
-      );
+      fs.writeFileSync(tmp + "/mock/slow", "30");
       fs.writeFileSync(tmp + "/cancel/restart", "original");
       await wc.executeJavaScript(`(async()=>{
         const tmp=${JSON.stringify(tmp)}
