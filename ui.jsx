@@ -4,13 +4,14 @@ import Collections, {
   GroupColors,
   colors,
 } from "./Collections.jsx";
-import { reorder } from "./ordering.js";
+import { reorder, groupKey, groupList } from "./ordering.js";
 import React, { useState as use, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import {
+  FolderPlus,
   Folder,
   Files,
   HardDrive,
@@ -372,7 +373,7 @@ function GroupField({ items, form, edit }) {
     </>
   );
 }
-function Workspace({ p, cards, edit, active, move }) {
+function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
   const [initialLayout] = use(() => readLayout(p));
   const paths = useRef({});
   const [states, updateStates] = use({});
@@ -529,24 +530,28 @@ function Workspace({ p, cards, edit, active, move }) {
     t.focus();
   }
   const [selected, setGroup] = use("");
-  const groups = [
-    ...new Set(
-      cards
-        .filter((c) => !c.pid || c.pid === p.id)
-        .map((c) => c.group)
-        .filter(Boolean),
-    ),
-  ];
+  const inScope = (c) =>
+    (!c.pid || c.pid === p.id) &&
+    (filter === "Все" || Boolean(c.pid) === (filter === "Проект"));
+  const available = definitions.filter(inScope);
+  const groups = [...new Set(available.map((c) => c.group))];
   const group = groups.includes(selected) ? selected : "";
   const shown = cards.filter(
     (c) =>
-      (!c.pid || c.pid === p.id) &&
-      (filter === "Все" || Boolean(c.pid) === (filter === "Проект")) &&
+      inScope(c) &&
       (!group || group === c.group) &&
       [c.name, c.desc, c.code, c.group]
         .join(" ")
         .toLowerCase()
         .includes(q.toLowerCase()),
+  );
+  const matches = new Set(shown.map(groupKey));
+  const visibleGroups = available.filter(
+    (g) =>
+      (!group || g.group === group) &&
+      (!q ||
+        matches.has(groupKey(g)) ||
+        g.group.toLowerCase().includes(q.toLowerCase())),
   );
   return (
     <main hidden={!active}>
@@ -631,6 +636,22 @@ function Workspace({ p, cards, edit, active, move }) {
             />
           </label>
           <button
+            title="Создать группу команд"
+            onClick={() =>
+              newGroup({
+                kind: "cards",
+                pid: filter === "Общие" ? "" : p.id,
+                created: (pid) => {
+                  search("");
+                  setGroup("");
+                  if (filter !== "Все") choose(pid ? "Проект" : "Общие");
+                },
+              })
+            }
+          >
+            <FolderPlus />
+          </button>
+          <button
             className="primary"
             onClick={() =>
               edit({
@@ -687,6 +708,7 @@ function Workspace({ p, cards, edit, active, move }) {
         </div>
         <Collections
           items={shown}
+          definitions={visibleGroups}
           commands
           move={move}
           onRename={(before, after) => {
@@ -732,7 +754,7 @@ function Workspace({ p, cards, edit, active, move }) {
             );
           }}
         </Collections>
-        {!shown.length && <p>Здесь пока нет команд</p>}
+        {!shown.length && !visibleGroups.length && <p>Здесь пока нет команд</p>}
       </section>
       <div
         className="explorer"
@@ -877,16 +899,109 @@ function Workspace({ p, cards, edit, active, move }) {
     </main>
   );
 }
+function NewGroup({ draft, projectId, groups, close, save }) {
+  const [pid, setPid] = use(draft.pid);
+  const [color, setColor] = use(colors.Фиолетовый);
+  const [error, setError] = use("");
+  const [busy, setBusy] = use(false);
+  const commands = draft.kind === "cards";
+  return (
+    <div className="back">
+      <form
+        className="newGroup"
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !busy) close();
+        }}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const group = e.currentTarget.elements.groupName.value.trim();
+          if (!group) return setError("Введите название группы.");
+          const item = { group, pid, groupColor: color };
+          if (groups.some((g) => groupKey(g) === groupKey(item)))
+            return setError("Группа с таким названием уже есть.");
+          setBusy(true);
+          try {
+            await save(item);
+            draft.created?.(pid);
+            close();
+          } catch (e) {
+            setError(e.message);
+            setBusy(false);
+          }
+        }}
+      >
+        <h2>{commands ? "Новая группа команд" : "Новая группа проектов"}</h2>
+        <label>
+          Название
+          <input
+            name="groupName"
+            autoFocus
+            required
+            onChange={() => setError("")}
+          />
+        </label>
+        <div className="row palette">
+          Цвет группы
+          <GroupColors value={color} onChange={setColor} />
+        </div>
+        {commands && (
+          <label>
+            <input
+              type="checkbox"
+              checked={!pid}
+              onChange={(e) => {
+                setPid(e.target.checked ? "" : projectId);
+                setError("");
+              }}
+            />{" "}
+            Показывать во всех проектах
+          </label>
+        )}
+        {error && (
+          <p role="alert" className="danger">
+            {error}
+          </p>
+        )}
+        <div className="row">
+          <span className="grow" />
+          <button type="button" disabled={busy} onClick={close}>
+            Отмена
+          </button>
+          <button className="primary" disabled={busy}>
+            Создать группу
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
 function App({ initial }) {
   const [db, set] = use(initial),
     [id, select] = use(initial.projects[0].id),
     [opened, open] = use([id]),
     [form, edit] = use(null);
+  const [draft, newGroup] = use(null);
   const { projects, cards } = db;
+  const catalog = React.useMemo(
+    () => ({
+      projects: groupList(projects, db.groups?.projects),
+      cards: groupList(cards, db.groups?.cards),
+    }),
+    [db],
+  );
+  async function persist(kind, items, groups) {
+    set(
+      await call("update", {
+        projects,
+        cards,
+        [kind]: items,
+        groups: { ...catalog, [kind]: groups },
+      }),
+    );
+  }
   async function move(key, source, target, after) {
-    const ordered = reorder(db[key], source, target, after);
-    if (ordered !== db[key])
-      set(await call("update", { projects, cards, [key]: ordered }));
+    const ordered = reorder(db[key], catalog[key], source, target, after);
+    if (ordered) await persist(key, ordered.items, ordered.groups);
   }
   function activate(key) {
     select(key);
@@ -904,8 +1019,8 @@ function App({ initial }) {
     );
   }
   const groupItems = form?.project
-    ? projects
-    : cards.filter((c) => (c.pid || "") === (form?.pid || ""));
+    ? catalog.projects
+    : catalog.cards.filter((c) => (c.pid || "") === (form?.pid || ""));
   const groupColor =
     form?.groupColor ||
     groupItems.find((x) => x.group === form?.group?.trim())?.groupColor ||
@@ -934,6 +1049,7 @@ function App({ initial }) {
     )
       return;
     const next = {
+      groups: { ...catalog },
       projects,
       cards,
       [key]: remove
@@ -943,13 +1059,19 @@ function App({ initial }) {
           : [...db[key], item],
     };
     if (!remove && item.group) {
+      next.groups[key] = groupList([item], catalog[key]).map((g) =>
+        groupKey(g) === groupKey(item) ? { ...g, groupColor } : g,
+      );
       next[key] = next[key].map((x) =>
         x.group === item.group && (x.pid || "") === (item.pid || "")
           ? { ...x, groupColor }
           : x,
       );
     }
-    if (remove && project) next.cards = cards.filter((c) => c.pid !== item.id);
+    if (remove && project) {
+      next.cards = cards.filter((c) => c.pid !== item.id);
+      next.groups.cards = catalog.cards.filter((g) => g.pid !== item.id);
+    }
     const saved = await call(
       "update",
       next,
@@ -971,8 +1093,8 @@ function App({ initial }) {
   const show = (f) => edit({ ...f, remote: !!f.host });
   return (
     <GroupPreferences
-      projects={projects}
-      cards={cards}
+      projects={catalog.projects}
+      cards={catalog.cards}
       create={(kind, { group, pid }) =>
         edit(
           kind === "projects"
@@ -980,9 +1102,21 @@ function App({ initial }) {
             : { pid: pid || "", icon: "Shell", group },
         )
       }
-      saveGroups={async (kind, items) => {
-        set(await call("update", { projects, cards, [kind]: items }));
-      }}
+      saveGroups={(kind, groups, first, updated) =>
+        persist(
+          kind,
+          db[kind].map((item) =>
+            groupKey(item) === groupKey(first)
+              ? {
+                  ...item,
+                  group: updated.group,
+                  groupColor: updated.groupColor,
+                }
+              : item,
+          ),
+          groups,
+        )
+      }
     >
       <aside>
         <h2>
@@ -995,13 +1129,23 @@ function App({ initial }) {
           ПРОЕКТЫ
           <span className="grow" />
           <button
+            title="Создать группу проектов"
+            onClick={() => newGroup({ kind: "projects" })}
+          >
+            <FolderPlus />
+          </button>
+          <button
             title="Создать проект"
             onClick={() => edit({ project: true, folder: "~" })}
           >
             <Plus />
           </button>
         </div>
-        <Collections items={projects} move={move}>
+        <Collections
+          items={projects}
+          definitions={catalog.projects}
+          move={move}
+        >
           {(p, grip, drop) => (
             <button
               className={p.id === id ? "on" : ""}
@@ -1036,11 +1180,24 @@ function App({ initial }) {
             ])}
             p={p}
             cards={cards}
+            definitions={catalog.cards}
+            newGroup={newGroup}
             move={move}
             active={p.id === id}
             edit={show}
           />
         ))}
+      {draft && (
+        <NewGroup
+          draft={draft}
+          groups={catalog[draft.kind]}
+          projectId={id}
+          close={() => newGroup(null)}
+          save={(item) =>
+            persist(draft.kind, db[draft.kind], [...catalog[draft.kind], item])
+          }
+        />
+      )}
       {form && (
         <div className="back">
           <form

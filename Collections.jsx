@@ -47,7 +47,7 @@ function GroupMenu({ menu, items, close, apply, create }) {
   }, [action]);
   async function save(name, color) {
     if (busy) return;
-    const updated = { ...first, group: name };
+    const updated = { ...first, group: name, groupColor: color };
     if (
       name &&
       name !== first.group &&
@@ -59,11 +59,9 @@ function GroupMenu({ menu, items, close, apply, create }) {
     setBusy(true);
     try {
       await apply(
-        items.map((item) =>
-          groupKey(item) === key
-            ? { ...item, group: name, groupColor: color }
-            : item,
-        ),
+        items
+          .map((item) => (groupKey(item) === key ? updated : item))
+          .filter((item) => item.group),
         updated,
       );
     } catch (e) {
@@ -210,7 +208,7 @@ export function GroupPreferences({
   const [menu, openMenu] = useState(null);
   async function apply(items, updated) {
     const { kind, first, onRename } = menu;
-    await saveGroups(kind, items);
+    await saveGroups(kind, items, first, updated);
     if (first.group !== updated.group) {
       const before = kind + ":" + groupKey(first);
       const after = kind + ":" + groupKey(updated);
@@ -227,10 +225,9 @@ export function GroupPreferences({
   // Only prune against the full database, never against a search or filtered view.
   React.useEffect(() => {
     const valid = new Set();
-    for (const key of collections(projects).keys())
+    for (const key of projects.map(groupKey))
       if (key) valid.add("projects:" + key);
-    for (const key of collections(cards).keys())
-      if (key) valid.add("cards:" + key);
+    for (const key of cards.map(groupKey)) if (key) valid.add("cards:" + key);
     setCollapsed((previous) => {
       const next = new Set([...previous].filter((key) => valid.has(key)));
       return next.size === previous.size ? previous : next;
@@ -264,12 +261,16 @@ export function GroupPreferences({
 
 export default function Collections({
   items,
+  definitions,
   commands = false,
   onRename,
   move,
   children,
 }) {
   const { collapsed, toggle, openMenu } = React.useContext(GroupState);
+  const metadata = new Map(
+    definitions.map((group) => [groupKey(group), group]),
+  );
   const source = useRef(null);
   const highlighted = useRef(null);
   const [canUngroup, showUngroup] = useState(false);
@@ -369,8 +370,8 @@ export default function Collections({
   }
   return (
     <>
-      {[...collections(items)].map(([key, rows]) => {
-        const first = rows[0];
+      {[...collections(items, definitions)].map(([key, rows]) => {
+        const first = metadata.get(key) || rows[0];
         const group = { key, pid: first.pid || "", whole: true };
         const content = rows.map((item) => {
           const row = { key, id: item.id, pid: item.pid || "" };
@@ -408,7 +409,13 @@ export default function Collections({
               {first.group}
               {commands && !first.pid && " · Общие"} <span>{rows.length}</span>
             </summary>
-            {body}
+            {rows.length ? (
+              body
+            ) : (
+              <div className="emptyGroup">
+                Перетащите сюда {commands ? "команду" : "проект"}
+              </div>
+            )}
           </details>
         );
       })}

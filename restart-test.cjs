@@ -51,6 +51,9 @@ app.on("browser-window-created", (_, win) => {
  ;[...document.querySelectorAll("aside button")].find(el=>el.innerText.includes("Demo")).click()
  await tick()
  if(!active('section:not([hidden])')||active('footer').style.height!=="260px")throw Error("Disabled layout restored")
+ for(const summary of [document.querySelector('aside summary[title="Empty"]'),active('section summary[title="Empty"]'),active('section summary[title="Empty shared"]')]){
+   if(!summary?.parentNode.querySelector('.emptyGroup')||summary.parentNode.style.getPropertyValue('--accent')!=='#62dbc8') throw Error('Empty group not restored')
+ }
  const projectGroup=document.querySelector('aside summary[title="Work"]').parentNode
  const commandGroup=active('section summary[title="Demo group"]').parentNode
  if(document.querySelector('aside summary').title!=='Second'||active('section summary').title!=='Second')throw Error('Group order lost')
@@ -127,8 +130,8 @@ app.on("browser-window-created", (_, win) => {
           const after=await window.bridge.call("init")
           if(group("Renamed")||after[kind].length!==before[kind].length||rows.some(row=>!after[kind].some(item=>item.id===row.id&&!item.group&&item.pid===row.pid&&item.code===row.code)))throw Error("Group removal lost items "+kind)
           if(!terminal||terminal!==document.querySelector("main:not([hidden]) .xterm"))throw Error("Terminal replaced")
-          for(const name of kind==="cards"?["Second","Shared group"]:["Second"]){
-            const original=before[kind].find(item=>item.group===name)
+          for(const name of kind==="cards"?["Second","Shared group","Empty","Empty shared"]:["Second","Empty"]){
+            const original=before.groups[kind].find(item=>item.group===name)
             const opened=group(name).parentNode.open
             await menu(name,kind==="cards"?"Создать команду":"Создать проект")
             const editor=document.querySelector(".back form")

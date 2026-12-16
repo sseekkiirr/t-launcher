@@ -857,3 +857,18 @@ aside .collection button:has(.sortGrip) {
   margin: 14px 0;
   line-height: 1.5;
 }
+.emptyGroup {
+  padding: 12px 6px;
+  margin-top: 6px;
+  border: 1px dashed #454958;
+  border-radius: 8px;
+  text-align: center;
+  color: #a0a6b8;
+  font-size: 12px;
+}
+aside .caption {
+  gap: 3px;
+}
+aside .caption button {
+  padding: 7px;
+}

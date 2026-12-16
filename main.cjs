@@ -651,7 +651,7 @@ const api = {
       }
       return { ...p, secret, auto: !!secret && p.auto };
     });
-    return save({ projects, cards: data.cards });
+    return save({ projects, cards: data.cards, groups: data.groups ?? state.groups });
   },
   files: async (id, action, folder, src = "", name = "") => {
     const p = id ? project(id) : {};

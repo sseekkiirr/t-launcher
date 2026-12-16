@@ -121,6 +121,23 @@ app.on("browser-window-created", (_, win) => {
    if(rows(first).length!==2||rows('Second').length!==1)throw Error('Move to group '+root)
    await sort(rows(first)[1],rows(first)[0])
    if(!rows(first)[0].textContent.includes('Move'))throw Error('Move before sibling '+root)
+   const addEmpty=async(name,shared=false)=>{
+     click(commands?'main:not([hidden]) [title="Создать группу команд"]':'aside [title="Создать группу проектов"]')
+     await tick()
+     await type(document.querySelector('.newGroup [name=groupName]'),name)
+     click('.newGroup [title="Бирюзовый"]')
+     if(shared)click('.newGroup input[type=checkbox]')
+     await tick()
+     click('.newGroup .primary')
+     await tick()
+     if(rows(name).length||!header(name).parentNode.querySelector('.emptyGroup'))throw Error("Empty group not created "+name)
+   }
+   await addEmpty('Empty')
+   if(commands)await addEmpty('Empty shared',true)
+   await sort(rows('Second')[0],header('Empty'))
+   if(rows('Empty').length!==1||rows('Second').length)throw Error('Drop into empty group failed')
+   await sort(rows('Empty')[0],header('Second'))
+   if(rows('Empty').length||rows('Second').length!==1)throw Error('Last item move failed')
    const folded=commands?first:'Second'
    header(folded).click()
    await tick()
