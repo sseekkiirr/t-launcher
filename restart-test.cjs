@@ -51,8 +51,10 @@ app.on("browser-window-created", (_, win) => {
  ;[...document.querySelectorAll("aside button")].find(el=>el.innerText.includes("Demo")).click()
  await tick()
  if(!active('section:not([hidden])')||active('footer').style.height!=="260px")throw Error("Disabled layout restored")
- const projectGroup=document.querySelector('aside .collection')
- const commandGroup=active('section .collection')
+ const projectGroup=document.querySelector('aside summary[title="Work"]').parentNode
+ const commandGroup=active('section summary[title="Demo group"]').parentNode
+ if(document.querySelector('aside summary').title!=='Second'||active('section summary').title!=='Second')throw Error('Group order lost')
+ if(!projectGroup.querySelector('button').textContent.includes('Move')||!commandGroup.querySelector('article').textContent.includes('Move'))throw Error('Item order lost')
  if(projectGroup.style.getPropertyValue('--accent')!=='#88c7ff'||commandGroup.style.getPropertyValue('--accent')!=='#a5dc83')throw Error('Group colors lost')
  if(!commandGroup.querySelector('.commandLine [title="Вставить"]')||!commandGroup.querySelector('.commandLine .run'))throw Error('Command actions missing')
  if(document.querySelector(".queueBar select").value!=="1")throw Error("Queue limit lost")

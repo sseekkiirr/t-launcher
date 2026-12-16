@@ -92,8 +92,44 @@ app.on("browser-window-created", (_, win) => {
  click('form .primary')
  await tick()
  result.push(document.querySelectorAll('main:not([hidden]) article').length)
- click('main:not([hidden]) .terminalExpand')
- await tick()
+ const sort=async(start,end,after=false)=>{
+   const dataTransfer=new DataTransfer()
+   const handle=start.querySelector('.sortGrip')
+   const rect=end.getBoundingClientRect()
+   const clientX=after?rect.right-2:rect.left+2
+   const clientY=after?rect.bottom-2:rect.top+2
+   for(const [event,target] of [['dragstart',handle],['dragover',end],['drop',end],['dragend',handle]]){
+     target.dispatchEvent(new DragEvent(event,{bubbles:true,cancelable:true,dataTransfer,clientX,clientY}))
+   }
+   await tick()
+ }
+ for(const commands of [true,false]){
+   const root=commands?'main:not([hidden]) section':'aside'
+   const rows=label=>[...document.querySelector(root+' summary[title="'+label+'"]').parentNode.querySelectorAll(commands?'article':'button')]
+   const header=label=>document.querySelector(root+' summary[title="'+label+'"]')
+   const first=commands?'Demo group':'Work'
+   for(const name of ['Keep','Move']){
+     click(commands?'main:not([hidden]) .commandTools .primary':'.new')
+     await tick()
+     await type(document.querySelector('form input'),name)
+     await type(document.querySelector('form input[list=groups]'),'Second')
+     if(commands)await type(document.querySelector('form input[placeholder*=git]'),'pwd')
+     click('form .primary')
+     await tick()
+   }
+   await sort(rows('Second')[1],header(first))
+   if(rows(first).length!==2||rows('Second').length!==1)throw Error('Move to group '+root)
+   await sort(rows(first)[1],rows(first)[0])
+   if(!rows(first)[0].textContent.includes('Move'))throw Error('Move before sibling '+root)
+   await sort(header(first),header('Second'),true)
+   if(document.querySelector(root+' summary').title!=='Second')throw Error('Move group '+root)
+   if(commands){
+     await sort(document.querySelector(root+' article'),header(first))
+     if(rows(first).length!==2)throw Error('Moved shared command to private group')
+     click('main:not([hidden]) .terminalExpand')
+     await tick()
+   }
+ }
  click('aside>button')
  await tick()
  result.push(document.querySelectorAll('main:not([hidden]) article').length,document.querySelectorAll('main:not([hidden]) .screen').length)

@@ -766,3 +766,59 @@ body {
     padding-inline: 15px;
   }
 }
+.sortGrip {
+  display: inline-flex;
+  vertical-align: middle;
+  flex: none;
+  color: inherit;
+  opacity: 0.64;
+  padding: 4px 0;
+  cursor: grab;
+  user-select: none;
+}
+.sortGrip:hover {
+  opacity: 1;
+}
+.sortGrip:active {
+  cursor: grabbing;
+}
+.sortGrip svg {
+  pointer-events: none;
+  width: 15px;
+}
+.collection summary .sortGrip {
+  margin: 0 6px 0 0;
+}
+aside button:has(.sortGrip) {
+  gap: 7px;
+  padding: 8px 6px;
+}
+aside .collection button:has(.sortGrip) {
+  padding-left: 12px;
+}
+.ungroup {
+  position: sticky;
+  bottom: 0;
+  padding: 12px;
+  background: #20232b;
+  text-align: center;
+  border: 1px dashed #999fb2;
+  border-radius: 8px;
+  color: #d5c9ff;
+}
+[data-insert="inside"] {
+  outline: 2px solid #bda6ff;
+  outline-offset: 2px;
+}
+[data-insert="left"] {
+  box-shadow: -4px 0 #bda6ff;
+}
+[data-insert="right"] {
+  box-shadow: 4px 0 #bda6ff;
+}
+[data-insert="top"] {
+  box-shadow: 0 -3px #bda6ff;
+}
+[data-insert="bottom"] {
+  box-shadow: 0 3px #bda6ff;
+}

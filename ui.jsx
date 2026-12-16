@@ -1,4 +1,6 @@
 import "./Transfers.jsx";
+import Collections from "./Collections.jsx";
+import { reorder } from "./ordering.js";
 import React, { useState as use, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
@@ -343,38 +345,6 @@ const colors = {
   Розовый: "#ff99bd",
   Серый: "#b5bdcc",
 };
-function grouped(items, render, commands = false) {
-  const sections = new Map();
-  for (const item of items) {
-    const key = item.group ? JSON.stringify([item.pid || "", item.group]) : "";
-    if (!sections.has(key)) sections.set(key, []);
-    sections.get(key).push(item);
-  }
-  return [...sections].map(([key, rows]) => {
-    const first = rows[0];
-    const children = rows.map(render);
-    const content = commands ? (
-      <div className="grid">{children}</div>
-    ) : (
-      children
-    );
-    if (!key) return <React.Fragment key={key}>{content}</React.Fragment>;
-    return (
-      <details
-        key={key}
-        className="collection"
-        open
-        style={{ "--accent": first.groupColor || colors.Фиолетовый }}
-      >
-        <summary title={first.group}>
-          {first.group}
-          {commands && !first.pid && " · Общие"} <span>{rows.length}</span>
-        </summary>
-        {content}
-      </details>
-    );
-  });
-}
 function GroupField({ items, form, edit }) {
   const names = [...new Set(items.map((x) => x.group).filter(Boolean))];
   const name = form.group?.trim();
@@ -415,7 +385,7 @@ function GroupField({ items, form, edit }) {
     </>
   );
 }
-function Workspace({ p, cards, edit, active }) {
+function Workspace({ p, cards, edit, active, move }) {
   const [initialLayout] = use(() => readLayout(p));
   const paths = useRef({});
   const [states, updateStates] = use({});
@@ -579,7 +549,7 @@ function Workspace({ p, cards, edit, active }) {
         .map((c) => c.group)
         .filter(Boolean),
     ),
-  ].sort();
+  ];
   const group = groups.includes(selected) ? selected : "";
   const shown = cards.filter(
     (c) =>
@@ -728,13 +698,13 @@ function Workspace({ p, cards, edit, active }) {
             </select>
           )}
         </div>
-        {grouped(
-          shown,
-          (c) => {
+        <Collections items={shown} commands move={move}>
+          {(c, grip, drop) => {
             const Icon = icons[c.icon];
             return (
-              <article key={c.id}>
+              <article key={c.id} {...drop}>
                 <div className="row">
+                  {grip}
                   <b className={"badge " + c.icon}>
                     <Icon />
                   </b>
@@ -766,9 +736,8 @@ function Workspace({ p, cards, edit, active }) {
                 </div>
               </article>
             );
-          },
-          true,
-        )}
+          }}
+        </Collections>
         {!shown.length && <p>Здесь пока нет команд</p>}
       </section>
       <div
@@ -920,6 +889,11 @@ function App({ initial }) {
     [opened, open] = use([id]),
     [form, edit] = use(null);
   const { projects, cards } = db;
+  async function move(key, source, target, after) {
+    const ordered = reorder(db[key], source, target, after);
+    if (ordered !== db[key])
+      set(await call("update", { projects, cards, [key]: ordered }));
+  }
   function activate(key) {
     select(key);
     if (!opened.includes(key)) open([...opened, key]);
@@ -1020,16 +994,20 @@ function App({ initial }) {
             <Plus />
           </button>
         </div>
-        {grouped(projects, (p) => (
-          <button
-            className={p.id === id ? "on" : ""}
-            key={p.id}
-            onClick={() => activate(p.id)}
-          >
-            {p.host ? <Server /> : <Monitor />}
-            <span>{p.name}</span>
-          </button>
-        ))}
+        <Collections items={projects} move={move}>
+          {(p, grip, drop) => (
+            <button
+              className={p.id === id ? "on" : ""}
+              key={p.id}
+              {...drop}
+              onClick={() => activate(p.id)}
+            >
+              {grip}
+              {p.host ? <Server /> : <Monitor />}
+              <span>{p.name}</span>
+            </button>
+          )}
+        </Collections>
         <button
           className="new"
           onClick={() => edit({ project: true, folder: "~" })}
@@ -1051,6 +1029,7 @@ function App({ initial }) {
             ])}
             p={p}
             cards={cards}
+            move={move}
             active={p.id === id}
             edit={show}
           />
