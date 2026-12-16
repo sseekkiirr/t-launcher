@@ -1,5 +1,7 @@
 import ResizableSidebar, {
-  commandWidthKey,
+  clearCommandSidebar,
+  useSidebar,
+  SidebarToggle,
   ExplorerPanels,
 } from "./ResizableSidebar.jsx";
 import "./Transfers.jsx";
@@ -403,7 +405,17 @@ function GroupField({ items, form, edit }) {
     </>
   );
 }
-function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
+function Workspace({
+  p,
+  cards,
+  edit,
+  active,
+  move,
+  definitions,
+  newGroup,
+  projectSidebar,
+}) {
+  const commandSidebar = useSidebar(p.id);
   const [initialLayout] = use(() => readLayout(p));
   const paths = useRef({});
   const [states, updateStates] = use({});
@@ -588,6 +600,7 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
   return (
     <main hidden={!active}>
       <header>
+        <SidebarToggle sidebar={projectSidebar} label="панель проектов" />
         <div>
           <h2>{p.name}</h2>
           <small>
@@ -722,6 +735,12 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
         hidden={expanded || exploring}
       >
         <div className="filters">
+          {available.length > 0 && (
+            <SidebarToggle
+              sidebar={commandSidebar}
+              label="панель групп команд"
+            />
+          )}
           {["Все", "Проект", "Общие"].map((f) => (
             <button
               key={f}
@@ -733,7 +752,7 @@ function Workspace({ p, cards, edit, active, move, definitions, newGroup }) {
           ))}
         </div>
         <Collections
-          projectId={p.id}
+          sidebar={commandSidebar}
           items={shown}
           definitions={available}
           newGroup={newGroup}
@@ -1021,6 +1040,7 @@ function NewGroup({ draft, projectId, groups, close, save }) {
   );
 }
 function App({ initial }) {
+  const projectSidebar = useSidebar();
   const [db, set] = use(initial),
     [id, select] = use(initial.projects[0].id),
     [opened, open] = use([id]),
@@ -1133,7 +1153,7 @@ function App({ initial }) {
       { id: item.id, value: password },
       clear ? item.id : null,
     );
-    if (project && remove) localStorage.removeItem(commandWidthKey(item.id));
+    if (project && remove) clearCommandSidebar(item.id);
     if (project && (remove || changed)) {
       const layout = readLayout(item);
       delete layout.panels;
@@ -1175,7 +1195,7 @@ function App({ initial }) {
         )
       }
     >
-      <ResizableSidebar>
+      <ResizableSidebar sidebar={projectSidebar}>
         <aside>
           <h2>
             <b className="logo">
@@ -1223,6 +1243,7 @@ function App({ initial }) {
         .filter((p) => opened.includes(p.id))
         .map((p) => (
           <Workspace
+            projectSidebar={projectSidebar}
             key={JSON.stringify([
               p.id,
               p.host || "",

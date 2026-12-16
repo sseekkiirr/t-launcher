@@ -317,6 +317,30 @@ app.on("browser-window-created", (_, win) => {
       )
         throw Error("Sidebar reset failed");
       await dragDivider("aside", 268);
+      await wc.executeJavaScript(`(async()=>{
+        const active=s=>document.querySelector('main:not([hidden]) '+s)
+        const toggle=async scope=>{
+          active(scope+' .sidebarToggle').click()
+          await new Promise(r=>setTimeout(r,100))
+        }
+        const check=(projects,commands)=>{
+          if(document.querySelector('aside').offsetWidth!==projects||active('.commandTree').offsetWidth!==commands)throw Error('Sidebar visibility '+projects+' '+commands)
+          if(!active('summary[title="Empty shared"][aria-current=true]'))throw Error('Group selection lost')
+        }
+        check(268,252)
+        const width=active('.commandResults').clientWidth
+        await toggle('header')
+        check(0,252)
+        await toggle('.filters')
+        check(0,0)
+        if(active('.commandResults').clientWidth<width+500)throw Error('Collapsed panels still occupy space')
+        await toggle('header')
+        check(268,0)
+        await toggle('.filters')
+        check(268,252)
+        await toggle('.filters')
+        await toggle('header')
+      })()`);
       await wc.executeJavaScript(
         `document.querySelector('main:not([hidden]) [role=tab][id$="-tab-1"]').click()`,
       );

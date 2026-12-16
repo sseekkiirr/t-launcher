@@ -303,7 +303,7 @@ export function GroupPreferences({
 }
 
 export default function Collections({
-  projectId,
+  sidebar,
   items,
   definitions,
   newGroup,
@@ -541,7 +541,7 @@ export default function Collections({
   return (
     <div className="commandBrowser">
       {definitions.length > 0 && (
-        <ResizableSidebar projectId={projectId}>
+        <ResizableSidebar sidebar={sidebar}>
           <nav className="commandTree" aria-label="Группы команд">
             <button
               className={!selected ? "on" : ""}

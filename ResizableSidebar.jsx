@@ -1,6 +1,44 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 
-export const commandWidthKey = (id) => "sidebar:commands:" + id;
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+
+const sidebarKey = (id) => (id ? "sidebar:commands:" + id : "sidebar:projects");
+
+export function clearCommandSidebar(id) {
+  const key = sidebarKey(id);
+  localStorage.removeItem(key);
+  localStorage.removeItem(key + ":collapsed");
+}
+
+export function useSidebar(projectId) {
+  const id = sidebarKey(projectId);
+  const key = id + ":collapsed";
+  const [collapsed, setCollapsed] = useState(
+    () => localStorage.getItem(key) === "true",
+  );
+  function toggle() {
+    localStorage.setItem(key, String(!collapsed));
+    setCollapsed(!collapsed);
+  }
+  return { id, collapsed, toggle, commands: Boolean(projectId) };
+}
+
+export function SidebarToggle({ sidebar, label }) {
+  const { id, collapsed, toggle } = sidebar;
+  const title = (collapsed ? "Развернуть " : "Свернуть ") + label;
+  return (
+    <button
+      className="sidebarToggle"
+      title={title}
+      aria-label={title}
+      aria-controls={id}
+      aria-expanded={!collapsed}
+      onClick={toggle}
+    >
+      {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+    </button>
+  );
+}
 
 function useContainerWidth(panel, measureParent = false) {
   const [available, setAvailable] = useState(0);
@@ -101,9 +139,8 @@ export function ExplorerPanels({ split, resizeSplit, dual, children }) {
   );
 }
 
-export default function ResizableSidebar({ projectId, children }) {
-  const commands = Boolean(projectId);
-  const key = commands ? commandWidthKey(projectId) : "sidebar:projects";
+export default function ResizableSidebar({ sidebar, children }) {
+  const { id: key, commands } = sidebar;
   const minimum = commands ? 160 : 185;
   const reserve = commands ? 310 : 680;
   const panel = useRef(null);
@@ -132,7 +169,13 @@ export default function ResizableSidebar({ projectId, children }) {
     ? "Ширина панели групп команд"
     : "Ширина панели проектов";
   return (
-    <div ref={panel} className="sidebarFrame" style={{ width }}>
+    <div
+      ref={panel}
+      id={key}
+      hidden={sidebar.collapsed}
+      className="sidebarFrame"
+      style={{ width }}
+    >
       {children}
       <WidthDivider
         label={label}

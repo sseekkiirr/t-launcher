@@ -87,6 +87,18 @@ small {
   margin-top: 5px;
   overflow-wrap: anywhere;
 }
+.sidebarToggle,
+.filters .sidebarToggle {
+  flex: none;
+  padding: 7px;
+  color: #a7acbc;
+}
+.sidebarToggle[aria-expanded="false"] {
+  color: #bda6ff;
+}
+.sidebarToggle:hover {
+  color: white;
+}
 .sidebarFrame {
   position: relative;
   flex: none;
