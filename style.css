@@ -273,11 +273,25 @@ footer {
   width: 100%;
   cursor: ns-resize;
 }
-.tabs {
+.terminalBar {
+  display: flex;
+  align-items: center;
+  flex: none;
   background: #191b22;
+  padding-right: 10px;
+}
+.terminalExpand {
+  flex: none;
+  padding: 7px;
+}
+.terminalExpand[aria-pressed="true"] {
+  color: #b69aff;
+}
+.tabs {
+  min-width: 0;
   padding: 6px 12px;
   overflow: auto;
-  flex: none;
+  flex: 1;
 }
 .tabs button {
   padding: 7px 10px;

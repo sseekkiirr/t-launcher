@@ -36,11 +36,26 @@ app.on("browser-window-created", (_, win) => {
  await new Promise(r=>setTimeout(r,800))
  const panels=()=>[...document.querySelectorAll('[role=tabpanel]')].filter(el=>el.getClientRects().length)
  const visible=kind=>panels().length===1&&panels()[0].matches(kind)&&document.querySelector('footer').clientHeight>0
+ const checkExpand=async kind=>{
+   const footer=document.querySelector('footer')
+   const height=footer.clientHeight
+   const terminal=()=>footer.querySelector('.screen:not([hidden]) .xterm')
+   const original=terminal()
+   click('.terminalExpand')
+   await new Promise(r=>setTimeout(r,100))
+   if(panels().length||document.querySelector('.workspaceBar').getClientRects().length||footer.querySelector('.handle').getClientRects().length||
+      Math.abs(footer.getBoundingClientRect().top-document.querySelector('main header').getBoundingClientRect().bottom)>1||footer.clientHeight<=height)throw Error("Terminal expand "+kind)
+   click('.terminalExpand')
+   await new Promise(r=>setTimeout(r,100))
+   if(!visible(kind)||footer.clientHeight!==height||!original||terminal()!==original)throw Error("Terminal restore "+kind)
+ }
  const right=document.querySelector('.pane+.pane')
+ await checkExpand('.explorer')
  if(!visible('.explorer')||parseFloat(getComputedStyle(right).borderLeftWidth)<1)throw Error("Explorer layout")
  click('[role=tab][id$="-tab-0"]')
  await new Promise(r=>setTimeout(r,100))
  if(!visible('section')||document.querySelector('.commandTools').hidden)throw Error("Commands layout")
+ await checkExpand("section")
  click('[role=tab][id$="-tab-1"]')
  await new Promise(r=>setTimeout(r,100))
  if(!visible('.explorer')||right!==document.querySelector('.pane+.pane'))throw Error("Lost panels")

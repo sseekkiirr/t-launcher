@@ -29,6 +29,8 @@ import {
   ArrowUp,
   File,
   Columns2,
+  Maximize2,
+  Minimize2,
   Trash2,
   FolderOpen,
   Plug,
@@ -315,6 +317,7 @@ function Workspace({ p, cards, edit, active }) {
   const [tabs, setTabs] = use(() => [uid()]),
     [tab, select] = use(tabs[0]),
     [mode, panes] = use(0),
+    [expanded, setExpanded] = use(false),
     [exploring, explore] = use(false),
     [revision, bump] = use(0),
     [q, search] = use(""),
@@ -441,7 +444,7 @@ function Workspace({ p, cards, edit, active }) {
           <Settings />
         </button>
       </header>
-      <div className="workspaceBar row">
+      <div className="workspaceBar row" hidden={expanded}>
         <div
           role="tablist"
           aria-label="Раздел проекта"
@@ -520,7 +523,7 @@ function Workspace({ p, cards, edit, active }) {
         role="tabpanel"
         id={p.id + "-panel-0"}
         aria-labelledby={p.id + "-tab-0"}
-        hidden={exploring}
+        hidden={expanded || exploring}
       >
         <div className="filters">
           {["Все", "Проект", "Общие"].map((f) => (
@@ -587,7 +590,7 @@ function Workspace({ p, cards, edit, active }) {
         role="tabpanel"
         id={p.id + "-panel-1"}
         aria-labelledby={p.id + "-tab-1"}
-        hidden={!exploring}
+        hidden={expanded || !exploring}
       >
         <div className="panels">
           {Array.from({ length: mode }, (_, i) => (
@@ -604,48 +607,71 @@ function Workspace({ p, cards, edit, active }) {
           ))}
         </div>
       </div>
-      <footer style={{ height }}>
+      <footer
+        style={
+          expanded
+            ? { flex: "1 1 0", minHeight: 0, maxHeight: "none" }
+            : { height }
+        }
+      >
         <div
           className="handle"
+          hidden={expanded}
           onPointerDown={(e) => e.target.setPointerCapture(e.pointerId)}
           onPointerMove={(e) => {
             if (e.buttons) size(Math.max(130, innerHeight - e.clientY));
           }}
         />
-        <div className="tabs">
-          {tabs.map((id, i) => (
+        <div className="terminalBar">
+          <div className="tabs">
+            {tabs.map((id, i) => (
+              <button
+                key={id}
+                className={tab === id ? "on" : ""}
+                onClick={() => select(id)}
+              >
+                <Shell />
+                {paths.current[id]?.local
+                  ? "Mac"
+                  : p.host
+                    ? "SSH"
+                    : "Терминал"}{" "}
+                {i + 1}
+                <X
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const rest = tabs.filter((x) => x !== id);
+                    if (!rest.length) rest.push(uid());
+                    setTabs(rest);
+                    if (tab === id) select(rest.at(-1));
+                  }}
+                />
+              </button>
+            ))}
             <button
-              key={id}
-              className={tab === id ? "on" : ""}
-              onClick={() => select(id)}
+              title="Новая вкладка"
+              onClick={() => {
+                const id = uid();
+                setTabs([...tabs, id]);
+                select(id);
+              }}
             >
-              <Shell />
-              {paths.current[id]?.local
-                ? "Mac"
-                : p.host
-                  ? "SSH"
-                  : "Терминал"}{" "}
-              {i + 1}
-              <X
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const rest = tabs.filter((x) => x !== id);
-                  if (!rest.length) rest.push(uid());
-                  setTabs(rest);
-                  if (tab === id) select(rest.at(-1));
-                }}
-              />
+              <Plus />
             </button>
-          ))}
+          </div>
           <button
-            title="Новая вкладка"
+            className="terminalExpand"
+            title={
+              expanded ? "Восстановить размер терминала" : "Развернуть терминал"
+            }
+            aria-label="Развернуть терминал"
+            aria-pressed={expanded}
             onClick={() => {
-              const id = uid();
-              setTabs([...tabs, id]);
-              select(id);
+              setExpanded((v) => !v);
+              terms.get(tab)?.focus();
             }}
           >
-            <Plus />
+            {expanded ? <Minimize2 /> : <Maximize2 />}
           </button>
         </div>
         {remote && !paths.current[tab] && (
