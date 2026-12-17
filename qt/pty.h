@@ -2,6 +2,7 @@
 #include <QtCore>
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <thread>
 #else
 #include <fcntl.h>
 #include <signal.h>
@@ -17,6 +18,11 @@
 
 class Pty {
 #ifdef Q_OS_WIN
+    std::thread readerThread;
+    QMutex lock;
+    QWaitCondition drained;
+    QByteArray received;
+    bool stopping=false;
     HPCON console{};
     HANDLE input{}, output{}, child{};
     static QString quote(QString value) {
@@ -62,6 +68,17 @@ public:
         DeleteProcThreadAttributeList(si.lpAttributeList);
         CloseHandle(pi.hThread);
         child = pi.hProcess;
+        // ConPTY can block ResizePseudoConsole or ClosePseudoConsole until its
+        // output pipe is drained. Keep reading independently of the GUI thread.
+        readerThread=std::thread([this] {
+            char buf[16384];
+            DWORD n;
+            while(ReadFile(output,buf,sizeof(buf),&n,nullptr) && n) {
+                QMutexLocker guard(&lock);
+                while(!stopping && received.size()>4*1024*1024) drained.wait(&lock);
+                if(!stopping) received.append(buf,n);
+            }
+        });
 #else
         qputenv("TERM","xterm-256color");
         QList<QByteArray> strings;
@@ -87,15 +104,17 @@ public:
 #endif
     }
     QByteArray readData() {
-        char data[16384];
 #ifdef Q_OS_WIN
-        DWORD n = 0;
-        if (!PeekNamedPipe(output,nullptr,0,nullptr,&n,nullptr) || !n ||
-            !ReadFile(output,data,sizeof(data),&n,nullptr)) return {};
+        QMutexLocker guard(&lock);
+        QByteArray result;
+        result.swap(received);
+        drained.wakeOne();
+        return result;
 #else
+        char data[16384];
         auto n = ::read(fd,data,sizeof(data));
-#endif
         return n>0 ? QByteArray(data,n) : QByteArray();
+#endif
     }
     QByteArray pending;
     void flush() {
@@ -118,9 +137,15 @@ public:
     }
     ~Pty() {
 #ifdef Q_OS_WIN
+        {
+            QMutexLocker guard(&lock);
+            stopping=true;
+            drained.wakeOne();
+        }
         CloseHandle(input);
-        CloseHandle(output);
         if(console) ClosePseudoConsole(console);
+        if(readerThread.joinable()) readerThread.join();
+        CloseHandle(output);
         CloseHandle(child);
 #else
         if (fd>=0) close(fd);

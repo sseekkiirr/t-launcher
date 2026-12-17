@@ -5,7 +5,10 @@ import sys
 def run(*args):
     if sys.platform == "win32" and args[0] == "build/terminal":
         # Do not redirect the terminal's own console to the runner log.
-        result = subprocess.run(args, creationflags=subprocess.CREATE_NEW_CONSOLE, timeout=120)
+        try:
+            result = subprocess.run(args, creationflags=subprocess.CREATE_NEW_CONSOLE, timeout=65)
+        except subprocess.TimeoutExpired:
+            result = subprocess.CompletedProcess(args,124)
         text = ""
     else:
         result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=210)

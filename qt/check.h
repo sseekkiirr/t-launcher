@@ -90,6 +90,7 @@ static int check(Terminal &term, QApplication &app) {
         type("q");
         wait("F10",false);
         wait("30 110");
+        QFile("terminal-check.log").copy("checks-passed.log");
         qInfo()<<"Local shell, Vim, nano, htop and PTY resize passed";
         return 0;
     } catch(int) { return 1; }
