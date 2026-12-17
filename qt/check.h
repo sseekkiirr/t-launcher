@@ -25,7 +25,7 @@ static int check(Terminal &term, QApplication &app) {
             if(text.contains(needle,Qt::CaseInsensitive)==present) return;
             QThread::msleep(20);
         } while(clock.elapsed()<12000);
-        if(trace.open(QIODevice::Append)) trace.write(term.text().simplified().right(550).toUtf8());
+        if(trace.open(QIODevice::Append)) trace.write("screen=["+term.text().simplified().right(550).toUtf8()+"]");
         qCritical().noquote()<<"::error::Expected"<<needle<<present<<term.text().simplified().left(650)<<term.text().simplified().right(250);
         throw 1;
     };
@@ -43,7 +43,7 @@ static int check(Terminal &term, QApplication &app) {
     try {
         term.grid(88,24);
 #ifdef Q_OS_WIN
-        wait("PS ");
+        wait("PS");
         settle();
         line("Write-Output (123*456)");
         wait("56088");

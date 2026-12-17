@@ -3,11 +3,15 @@ import subprocess
 import sys
 
 def run(*args):
-    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=210)
-    text = result.stdout.decode(errors='replace').replace('\0','')
+    if sys.platform == "win32" and args[0] == "build/terminal":
+        # Do not redirect the terminal's own console to the runner log.
+        result = subprocess.run(args, creationflags=subprocess.CREATE_NEW_CONSOLE, timeout=120)
+        text = ""
+    else:
+        result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=210)
+        text = result.stdout.decode(errors='replace').replace('\0','')
     print(text)
     if result.returncode:
-        errors = [s for s in text.splitlines() if 'error' in s.lower()]
         trace = ''
         if os.path.exists('terminal-check.log'):
             with open('terminal-check.log',encoding='utf8') as log:
