@@ -7,7 +7,9 @@
 #endif
 #include <vterm.h>
 
+namespace ui { class Workspace; }
 class Terminal : public QWidget {
+    friend class ui::Workspace;
     Pty pty;
     VTerm *vt;
     VTermScreen *screen;
@@ -115,9 +117,7 @@ class Terminal : public QWidget {
             || e->matches(QKeySequence::Paste)
 #endif
             ) {
-            vterm_keyboard_start_paste(vt);
-            pty.pending += QApplication::clipboard()->text().replace('\n','\r').toUtf8();
-            vterm_keyboard_end_paste(vt);
+            pasteCommand(QApplication::clipboard()->text(), false);
             return;
         }
         static const QMap<int,VTermKey> keys = {
@@ -197,16 +197,39 @@ public:
     QElapsedTimer connected;
     int exitCode()const{return pty.exitCode;}
     void pasteCommand(QString code,bool run) {
+        code.replace("\r\n", "\n").replace('\r', '\n');
+        if (code.contains(QRegularExpression("[\\x00-\\x08\\x0b-\\x1f\\x7f]"))) {
+            QMessageBox::warning(this, "Вставка", "Удалите управляющие символы из команды.");
+            return;
+        }
         offset=0;
         auto before=pty.pending.size();
         vterm_keyboard_start_paste(vt);
-        if(!run && code.contains('\n') && before==pty.pending.size()){
-            QApplication::clipboard()->setText(code);
-            QMessageBox::information(this,"Вставка","Эта оболочка может сразу выполнить строки при вставке. Команда скопирована в буфер обмена.");
-            return;
+        // libvterm emits the opening marker only in bracketed paste mode.
+        const bool bracketed = before != pty.pending.size();
+        if (!bracketed) {
+            if (code.contains('\t')) {
+                QMessageBox::warning(this, "Табуляция",
+                    "Оболочка может принять табуляцию за автодополнение. Замените её пробелами.");
+                return;
+            }
+            if (code.contains('\n')) {
+                if (!run) {
+                    QMessageBox::warning(this, "Вставка",
+                        "Оболочка может выполнить строки сразу при вставке. Вставляйте по одной строке.");
+                    return;
+                }
+                QPointer<Terminal> session(this);
+                if (QMessageBox::question(this, "Выполнение команды",
+                        "Оболочка получит команды построчно. Выполнить все строки?",
+                        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes
+                    || !session || property("closed").toBool())
+                    return;
+                code.replace('\n', '\r');
+            }
         }
         pty.pending+=code.toUtf8();
-        vterm_keyboard_end_paste(vt);
+        if (bracketed) vterm_keyboard_end_paste(vt);
         if(run) pty.pending+="\r";
         setFocus();
     }
@@ -276,7 +299,8 @@ public:
 int main(int argc,char **argv) {
     QApplication app(argc,argv);
     auto args=app.arguments().mid(1);
-    bool checkUI=args.value(0)=="--ui-check";
+    bool safety=args.value(0)=="--safety-check";
+    bool checkUI=safety || args.value(0)=="--ui-check";
 #ifndef TL_CHECK
     if(args.isEmpty() || checkUI) {
 #else
@@ -290,6 +314,7 @@ int main(int argc,char **argv) {
         try {
         Workspace window(test?sandbox.path():QStandardPaths::writableLocation(QStandardPaths::AppDataLocation),test);
         window.show();
+        if(safety) return window.checkSafety();
         if(test) return window.check();
         return app.exec();
         } catch(const std::exception &e) {

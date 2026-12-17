@@ -300,10 +300,15 @@ class Workspace : public QWidget {
         if (p.isEmpty() || !terminals.contains(active))
             return;
         auto t = terminals[active];
-        Arr names;
-        for (int i = 0; i < t->count(); ++i)
-            names.append(t->tabText(i));
-        p["qtTabs"] = names;
+        Arr rows;
+        for (int i = 0; i < t->count(); ++i) {
+            Obj tab{{"name", t->tabText(i)}};
+            auto local = t->widget(i)->property("local");
+            if (local.isValid())
+                tab["local"] = local.toBool();
+            rows.append(tab);
+        }
+        p["qtTabs"] = rows;
         p["qtIndex"] = t->currentIndex();
         if (p["rememberLayout"].toBool()) {
             p["qtExploring"] = exploring.value(active);
@@ -333,7 +338,8 @@ class Workspace : public QWidget {
     void plugState(QTabWidget *tabs, QStackedWidget *page) {
         if (sessions->currentWidget() != tabs || tabs->currentWidget() != page)
             return;
-        plug->setVisible(!str(current(), "host").isEmpty() && !page->property("local").toBool());
+        auto local = page->property("local");
+        plug->setVisible(!str(current(), "host").isEmpty() && local.isValid() && !local.toBool());
         plug->setText(page->property("pending").toBool()                   ? "Отменить повтор"
                       : page->count() == 1                                 ? "Подключиться"
                       : page->currentWidget()->property("closed").toBool() ? "Повторить"
@@ -349,11 +355,13 @@ class Workspace : public QWidget {
         auto page = static_cast<QStackedWidget *>(tabs->widget(i));
         auto host = page->property("local").toBool() ? QString() : str(p, "host");
         plugState(tabs, page);
-        if (page->count() > 1 || (!host.isEmpty() && !connectRemote))
+        if (!page->property("local").isValid() || page->count() > 1 ||
+            (!host.isEmpty() && !connectRemote))
             return;
         auto folder = page->property("folder").toString();
         if (folder.isEmpty())
-            folder = str(p, "folder");
+            folder = page->property("local").toBool() && !str(p, "host").isEmpty()
+                         ? "~" : str(p, "folder");
         QStringList args;
         QString marker;
         if (host.isEmpty()) {
@@ -457,15 +465,46 @@ class Workspace : public QWidget {
         if (tabs == sessions->currentWidget() && page == tabs->currentWidget() && !retry)
             terminal->setFocus();
     }
-    void addTab(QTabWidget *tabs, QString name = {}, QString folder = {}, bool local = false) {
+    void addTab(QTabWidget *tabs, QString name = {}, QString folder = {}, QVariant local = false) {
         auto page = new QStackedWidget;
         page->setProperty("folder", folder);
         page->setProperty("local", local);
         auto hint = label("Нажмите «Подключиться», чтобы начать сеанс SSH.", "muted");
         hint->setAlignment(Qt::AlignCenter);
-        page->addWidget(hint);
+        if (local.isValid()) {
+            page->addWidget(hint);
+        } else {
+            // Older profiles stored names only. A custom title cannot identify the machine.
+            auto choice = new QWidget;
+            auto box = new QVBoxLayout(choice);
+            box->setContentsMargins(0, 0, 0, 0);
+            box->addStretch();
+            box->addWidget(label("Для этой вкладки не сохранён тип подключения.",
+                                 "muted"), 0, Qt::AlignCenter);
+            auto actions = row(box);
+            actions->addStretch();
+            for (bool here : {true, false}) {
+                QString text = here ? "Открыть локально" : "Подключиться по SSH";
+                actions->addWidget(button("", text, [=] {
+                    if (tabs != sessions->currentWidget() || tabs->currentWidget() != page)
+                        return;
+                    page->setProperty("local", here);
+                    page->removeWidget(choice);
+                    choice->deleteLater();
+                    page->addWidget(hint);
+                    remember();
+                    save();
+                    launch(tabs, tabs->indexOf(page), true);
+                }, text));
+            }
+            actions->addStretch();
+            box->addStretch();
+            hint->setParent(page);
+            hint->hide();
+            page->addWidget(choice);
+        }
         if (name.isEmpty())
-            name = (local || str(current(), "host").isEmpty() ? "Терминал " : "SSH ") +
+            name = (local.toBool() || str(current(), "host").isEmpty() ? "Терминал " : "SSH ") +
                    QString::number(tabs->count() + 1);
         int i = tabs->addTab(page, name);
         auto closeButton = button("X", "Закрыть вкладку", [tabs, page] {
@@ -529,8 +568,15 @@ class Workspace : public QWidget {
         sessions->addWidget(tabs);
         terminals[active] = tabs;
         auto p = current();
-        for (auto v : p["qtTabs"].toArray())
-            addTab(tabs, v.toString());
+        for (auto v : p["qtTabs"].toArray()) {
+            auto tab = v.toObject();
+            QVariant local;
+            if (tab["local"].isBool())
+                local = tab["local"].toBool();
+            else if (str(p, "host").isEmpty())
+                local = false;
+            addTab(tabs, v.isString() ? v.toString() : str(tab, "name"), {}, local);
+        }
         if (!tabs->count())
             addTab(tabs);
         tabs->setCurrentIndex(qBound(0, p["qtIndex"].toInt(), tabs->count() - 1));
@@ -563,23 +609,28 @@ class Workspace : public QWidget {
         launch(t, t->currentIndex(), p["autoConnect"].toBool());
         save();
     }
-    void issue(QString code, bool run) {
+    void issue(QString code, bool run, const QString &pid) {
         auto tabs = terminals.value(active);
         auto page = static_cast<QStackedWidget *>(tabs->currentWidget());
         if (mode == "small")
             layoutMode("");
+        auto p = current();
+        if (!pid.isEmpty() && (pid != active || (!str(p, "host").isEmpty() &&
+                                                page->property("local").toBool()))) {
+            QMessageBox::warning(this, "Команда проекта",
+                                 "Эта команда предназначена для другого сеанса. "
+                                 "Выберите SSH-вкладку проекта.");
+            return;
+        }
         auto term = dynamic_cast<Terminal *>(page->currentWidget());
         if (!term || !term->waiting.isEmpty() || term->property("closed").toBool()) {
             QMessageBox::information(this, "Терминал",
                                      "Сначала откройте активный сеанс терминала.");
             return;
         }
-        if (code.contains(QRegularExpression("[\\x00-\\x08\\x0b-\\x1f\\x7f]")))
-            return;
-        auto p = current();
         if (run && p["useSudo"].toBool() && !str(p, "credentialId").isEmpty() &&
             !page->property("local").toBool() && code.contains(QRegularExpression("^sudo\\s+")) &&
-            !code.contains('\n') && !code.contains('\r')) {
+            !code.contains(QRegularExpression("[\\x00-\\x1f\\x7f]"))) {
             runSudo(this, term, p, code);
             return;
         }
@@ -1056,11 +1107,11 @@ class Workspace : public QWidget {
         actions->setContentsMargins(10, 5, 5, 5);
         actions->setSpacing(3);
         actions->addWidget(new Preview(code, large), 1);
-        auto paste = button("ClipboardPaste", "Вставить", [=] { issue(code, false); });
+        auto paste = button("ClipboardPaste", "Вставить", [=] { issue(code, false, str(c, "pid")); });
         if (syntax == "paper")
             paste->setIcon(icon("ClipboardPaste", ink[1]));
         actions->addWidget(paste, 0, Qt::AlignTop);
-        auto play = button("Play", "Выполнить", [=] { issue(code, true); });
+        auto play = button("Play", "Выполнить", [=] { issue(code, true, str(c, "pid")); });
         play->setIcon(icon("Play", syntax == "paper" ? ink[2] : color));
         play->setStyleSheet(style);
         actions->addWidget(play, 0, Qt::AlignTop);
@@ -1484,6 +1535,7 @@ class Workspace : public QWidget {
         auto last = str(db, "active");
         activate(find(projects, last).isEmpty() ? projects.first()["id"].toString() : last);
     }
+    int checkSafety();
     int check() {
         auto pump = [] {
             for (int i = 0; i < 10; i++)
@@ -1500,9 +1552,9 @@ class Workspace : public QWidget {
         QElapsedTimer wait;
         wait.start();
 #ifdef Q_OS_WIN
-        issue("Write-Output ('TL-UI-' + '73429')", true);
+        issue("Write-Output ('TL-UI-' + '73429')", true, active);
 #else
-        issue("echo TL-UI-''73429", true);
+        issue("echo TL-UI-''73429", true, active);
 #endif
         while (wait.elapsed() < 6000 && !terminal->text().contains("TL-UI-73429")) {
             QApplication::processEvents();
@@ -1666,7 +1718,7 @@ class Workspace : public QWidget {
             return 9;
         remember();
         save();
-        if (current()["qtTabs"].toArray().at(0).toString() != "Test")
+        if (current()["qtTabs"].toArray().at(0).toObject()["name"].toString() != "Test")
             return 5;
         // Exercise real Qt panes and the same private worker used in packaged builds.
         auto root = QFileInfo(file).absolutePath();
@@ -1739,3 +1791,5 @@ class Workspace : public QWidget {
 };
 } // namespace ui
 using ui::Workspace;
+
+#include "safety-check.h"
