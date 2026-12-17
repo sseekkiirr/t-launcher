@@ -1,5 +1,5 @@
 import asyncio, json, os, pathlib, runpy, statistics, subprocess, tempfile, time
-import psutil
+import psutil, shutil
 
 assert os.environ.get('GITHUB_ACTIONS') == 'true'
 fixture = runpy.run_path('packaging/loopback.py')
@@ -29,7 +29,7 @@ class Bench:
             profile = root/str(i)
             profile.mkdir()
             cmd = ['build/terminal', *args, 'probe'] if kind == 'Qt' else [electron,'qt/electron.cjs']
-            env = dict(os.environ, TL_PROBE='1', TL_PROFILE=str(profile), TL_ARGS=json.dumps(args))
+            env = dict(os.environ, TL_PROBE='1', TL_SSH=shutil.which('ssh'), TL_PROFILE=str(profile), TL_ARGS=json.dumps(args))
             start = time.monotonic()
             self.stage = "spawn"
             log = open(profile/'log', 'wb')

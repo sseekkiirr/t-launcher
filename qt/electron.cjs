@@ -16,6 +16,8 @@ ssh.sshSession = () => "probe";
 const pty = require("node-pty");
 const spawn = pty.spawn;
 pty.spawn = (...args) => {
+  // Windows ConPTY may not resolve the bare "ssh" executable name.
+  if (process.platform === "win32" && args[0] === "ssh") args[0] = process.env.TL_SSH;
   const proc = spawn(...args);
   let buffer = "";
   const listener = proc.onData(data => {
