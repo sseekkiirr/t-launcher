@@ -1,4 +1,4 @@
-import { accent } from "./accent.js";
+import { terminalTheme, TerminalThemePicker } from "./TerminalTheme.jsx";
 import {
   ShortcutProvider,
   useShortcutTitle,
@@ -96,7 +96,7 @@ window.bridge.output((id, s, done) => {
     }
   }
 });
-function Console({ id, pid, visible, location, host, status }) {
+function Console({ theme, id, pid, visible, location, host, status }) {
   const ref = useRef();
   useEffect(() => {
     const t = new Terminal({
@@ -104,16 +104,8 @@ function Console({ id, pid, visible, location, host, status }) {
       fontSize: 13,
       lineHeight: 1.32,
       cursorBlink: true,
-      theme: {
-        background: "#101217",
-        foreground: "#e4e6ee",
-        cursor: accent(),
-      },
+      theme: terminalTheme(theme),
     });
-    const recolor = () => {
-      t.options.theme = { ...t.options.theme, cursor: accent() };
-    };
-    window.addEventListener("accentchange", recolor);
     terms.set(id, t);
     const fit = new FitAddon();
     t.loadAddon(fit);
@@ -149,16 +141,32 @@ function Console({ id, pid, visible, location, host, status }) {
     observer.observe(ref.current);
     return () => {
       observer.disconnect();
-      window.removeEventListener("accentchange", recolor);
       terms.delete(id);
       call("close", id);
       t.dispose();
     };
   }, []);
   useEffect(() => {
+    const t = terms.get(id);
+    const recolor = () => {
+      t.options.theme = terminalTheme(theme);
+    };
+    recolor();
+    if (theme && theme !== "default") return;
+    window.addEventListener("accentchange", recolor);
+    return () => window.removeEventListener("accentchange", recolor);
+  }, [theme, id]);
+  useEffect(() => {
     if (visible) terms.get(id)?.focus();
   }, [visible, id]);
-  return <div className="screen" hidden={!visible} ref={ref} />;
+  return (
+    <div
+      className="screen"
+      style={{ background: terminalTheme(theme).background }}
+      hidden={!visible}
+      ref={ref}
+    />
+  );
 }
 let drag;
 function Pane({
@@ -1025,6 +1033,7 @@ function Workspace({
         {tabs.map((id) =>
           p.host && !paths.current[id] ? null : (
             <Console
+              theme={p.terminalTheme}
               host={paths.current[id]?.local ? "" : p.host}
               status={(value) => setStatus(id, value)}
               location={paths.current[id]}
@@ -1493,6 +1502,12 @@ function App({ initial }) {
                       )}
                     </div>
                   </label>
+                  <TerminalThemePicker
+                    value={form.terminalTheme}
+                    onChange={(terminalTheme) =>
+                      edit({ ...form, terminalTheme })
+                    }
+                  />
                   <label>
                     <input
                       type="checkbox"

@@ -7,12 +7,15 @@ if (!process.env.T_LAUNCHER_TEST_PROFILE) {
 }
 app.setPath("userData", process.env.T_LAUNCHER_TEST_PROFILE);
 const tmp = app.getPath("userData");
-fs.mkdirSync(tmp + "/mock");
-fs.mkdirSync(tmp + "/source");
-fs.mkdirSync(tmp + "/source/nested");
-fs.writeFileSync(tmp + "/source/nested/test", "round trip");
-fs.copyFileSync(__dirname + "/test-sftp.cjs", tmp + "/mock/ssh");
-fs.chmodSync(tmp + "/mock/ssh", 0o700);
+const uiOnly = process.argv.includes("--ui");
+if (!uiOnly) {
+  fs.mkdirSync(tmp + "/mock");
+  fs.mkdirSync(tmp + "/source");
+  fs.mkdirSync(tmp + "/source/nested");
+  fs.writeFileSync(tmp + "/source/nested/test", "round trip");
+  fs.copyFileSync(__dirname + "/test-sftp.cjs", tmp + "/mock/ssh");
+  fs.chmodSync(tmp + "/mock/ssh", 0o700);
+}
 app.on("browser-window-created", (_, win) => {
   const wc = win.webContents;
   const send = wc.send.bind(wc);
@@ -232,12 +235,22 @@ app.on("browser-window-created", (_, win) => {
  result.push(document.querySelectorAll('main:not([hidden]) article').length,document.querySelectorAll('main:not([hidden]) .screen').length)
  click('main:not([hidden]) [title="Настройки проекта"]')
  await tick()
+ const screens=[...document.querySelectorAll('main:not([hidden]) .screen .xterm')]
+ const picker=document.querySelector('select[name=terminalTheme]')
+ if(!screens.length||picker.value!=='default')throw Error('Missing default terminal theme')
+ picker.value='paper'
+ picker.dispatchEvent(new Event('change',{bubbles:true}))
+ await tick()
+ const paper='rgb(250, 247, 239)'
+ if(getComputedStyle(document.querySelector('.themePreview')).backgroundColor!==paper)throw Error('Theme preview')
  const remember=document.querySelector('input[name=rememberLayout]')
  if(remember.checked)throw Error('Layout persistence enabled by default')
  remember.click()
  await tick()
  click('form .primary')
  await tick()
+ if(screens.some(el=>!el.isConnected||getComputedStyle(el.closest('.screen')).backgroundColor!==paper))throw Error('Terminal theme or session lost')
+ if([...document.querySelectorAll('main[hidden] .screen')].some(el=>getComputedStyle(el).backgroundColor===paper))throw Error('Theme leaked between projects')
  const active=s=>document.querySelector('main:not([hidden]) '+s)
  active('[role=tab][id$="-tab-0"]').click()
  await tick()
@@ -463,6 +476,11 @@ app.on("browser-window-created", (_, win) => {
       })()`);
       console.log("Explorer divider drag and toggle passed");
       console.log("Sidebar drag, minimum workspace and reset passed");
+      if (uiOnly) {
+        console.log("UI checks passed without file transfers");
+        win.close();
+        return;
+      }
       process.env.PATH = tmp + "/mock:" + process.env.PATH;
       await wc.executeJavaScript(`(async()=>{
         const {call}=window.bridge

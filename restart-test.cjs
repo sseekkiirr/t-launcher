@@ -64,6 +64,7 @@ app.on("browser-window-created", (_, win) => {
  if(active('footer').style.height!=="184px")throw Error("Terminal height lost")
  active('[title="Настройки проекта"]').click()
  await tick()
+ if(document.querySelector('select[name=terminalTheme]').value!=='paper'||getComputedStyle(active('.screen')).backgroundColor!=='rgb(250, 247, 239)')throw Error('Theme lost after restart')
  const remember=document.querySelector('input[name=rememberLayout]')
  if(!remember.checked)throw Error("Layout preference lost")
  remember.click()

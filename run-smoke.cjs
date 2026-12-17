@@ -7,11 +7,17 @@ const electron = require("electron");
 async function run() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "t-launcher-"));
   try {
-    for (const script of ["smoke.cjs", "restart-test.cjs"]) {
-      const child = spawn(electron, [path.join(__dirname, script)], {
-        stdio: "inherit",
-        env: { ...process.env, T_LAUNCHER_TEST_PROFILE: profile },
-      });
+    const uiOnly = process.argv.includes("--ui");
+    const scripts = uiOnly ? ["smoke.cjs"] : ["smoke.cjs", "restart-test.cjs"];
+    for (const script of scripts) {
+      const child = spawn(
+        electron,
+        [path.join(__dirname, script), ...(uiOnly ? ["--ui"] : [])],
+        {
+          stdio: "inherit",
+          env: { ...process.env, T_LAUNCHER_TEST_PROFILE: profile },
+        },
+      );
       for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
         process.once(signal, () => child.kill(signal));
       }
