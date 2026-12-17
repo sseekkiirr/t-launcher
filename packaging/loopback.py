@@ -2,13 +2,12 @@
 import asyncio
 import os
 from pathlib import Path
-import tempfile
 import subprocess
 
 import asyncssh
 
 
-async def run(root, benchmark=None):
+async def run(root, benchmark):
     host_key = asyncssh.generate_private_key('ssh-ed25519')
     keyfile = root / 'identity'
     # Let the same OpenSSH installation as the client create its native key ACL.
@@ -33,19 +32,9 @@ async def run(root, benchmark=None):
         def validate_public_key(self, username, key):
             return username == 'runner' and key == client_public
 
-    async def probe(process):
-        if benchmark:
-            return await benchmark.session(process)
-        # No client-supplied command is ever passed to a system shell.
-        if process.command != 'pwd' or not process.get_terminal_type():
-            process.exit(1)
-            return
-        process.stdout.write('/test-workspace\n')
-        process.exit(0)
-
     async with asyncssh.listen(
         '127.0.0.1', 0, server_factory=TestServer, server_host_keys=[host_key],
-        process_factory=probe,
+        process_factory=benchmark.session,
         sftp_factory=lambda chan: getattr(benchmark, 'sftp', asyncssh.SFTPServer)(chan, chroot=str(jail)),
     ) as listener:
         port = listener.get_port()
@@ -56,25 +45,4 @@ async def run(root, benchmark=None):
             'Host *\n  BatchMode yes\n  StrictHostKeyChecking yes\n'
             '  IdentitiesOnly yes\n  IdentityAgent none\n  GlobalKnownHostsFile none\n'
             f'  UserKnownHostsFile "{hosts.as_posix()}"\n', encoding='utf-8')
-        if benchmark:
-            return await benchmark.measure(root, port)
-        client = await asyncio.create_subprocess_exec(
-            'node', 'packaging/loopback.cjs', str(root), str(port))
-        try:
-            if await asyncio.wait_for(client.wait(), 45):
-                raise RuntimeError('SSH/SFTP check failed')
-        finally:
-            if client.returncode is None:
-                client.kill()
-                await client.wait()
-
-
-if __name__ == '__main__':
-    if os.getenv('GITHUB_ACTIONS') != 'true':
-        raise SystemExit('Only for GitHub Actions runners')
-    try:
-        with tempfile.TemporaryDirectory(dir=os.environ['GITHUB_WORKSPACE'], prefix='launcher-') as tmp:
-            asyncio.run(run(Path(tmp)))
-    except Exception as error:
-        print('::error title=Loopback fixture::' + str(error).replace('\n', ' ')[:500])
-        raise
+        return await benchmark.measure(root, port)

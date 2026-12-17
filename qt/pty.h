@@ -60,6 +60,8 @@ public:
             !UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
                                       console,sizeof(console),nullptr,nullptr)) qFatal("ConPTY attributes");
         PROCESS_INFORMATION pi{};
+        if (args.first() == "powershell.exe")
+            args[0] = qEnvironmentVariable("SystemRoot") + "/System32/WindowsPowerShell/v1.0/powershell.exe";
         auto exe = QDir::toNativeSeparators(QStandardPaths::findExecutable(args.first())).toStdWString();
         for (auto &arg : args) arg = quote(arg);
         auto command = args.join(' ').toStdWString();

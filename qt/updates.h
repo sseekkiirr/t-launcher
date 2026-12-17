@@ -1,12 +1,8 @@
 #pragma once
-#include "widgets.h"
+#include "installer.h"
 #include <QtNetwork>
 
 namespace ui {
-struct Release {
-    QString version;
-    QUrl url;
-};
 inline QString nativeSuffix() {
 #ifdef Q_OS_MACOS
     return "macos-" + QSysInfo::currentCpuArchitecture() + ".zip";
@@ -38,11 +34,18 @@ inline Release nativeRelease(const Arr &releases) {
                 continue;
             if (str(file, "browser_download_url") != base + tag + "/" + name)
                 continue;
+            auto digest = str(file, "digest");
+            auto size = file["size"].toInteger();
+            if (!digest.contains(QRegularExpression("^sha256:[0-9a-fA-F]{64}$")) || size <= 0 ||
+                size > 512 * 1024 * 1024)
+                continue;
             auto n = QVersionNumber::fromString(version);
             if (n > QVersionNumber::fromString(TL_RELEASE) &&
                 n > QVersionNumber::fromString(best.version))
                 best = {version,
-                        QUrl("https://github.com/sseekkiirr/t-launcher/releases/tag/" + tag)};
+                        QUrl("https://github.com/sseekkiirr/t-launcher/releases/tag/" + tag),
+                        QUrl(base + tag + "/" + name),
+                        QByteArray::fromHex(digest.mid(7).toLatin1()), size};
         }
     }
     return best;
@@ -69,12 +72,12 @@ inline void aboutQtBuild(QWidget *parent, bool automatic, std::function<void(boo
     body->setContentsMargins(24, 22, 24, 22);
     body->setSpacing(14);
     body->addWidget(label("t-launcher · Qt", "heading"));
-    body->addWidget(label("Сборка " + QString::fromUtf8(TL_VERSION) + " · Qt " +
-                              QString(qVersion()) + " · " + QSysInfo::prettyProductName() + " · " +
+    body->addWidget(label("Версия " + QString::fromUtf8(TL_RELEASE) + " · сборка " +
+                              QString::fromUtf8(TL_VERSION) + " · Qt " + QString(qVersion()) +
+                              " · " + QSysInfo::prettyProductName() + " · " +
                               QSysInfo::currentCpuArchitecture(),
                           "muted"));
-    auto info =
-        label("Менеджер команд, терминал и проводник SFTP. Экспериментальная версия на C++.");
+    auto info = label("Менеджер команд, терминал и проводник SFTP. Нативное приложение на C++.");
     info->setWordWrap(true);
     body->addWidget(info);
     auto startup = new QCheckBox("Проверять обновления при запуске");
@@ -88,24 +91,61 @@ inline void aboutQtBuild(QWidget *parent, bool automatic, std::function<void(boo
     auto update = new QPushButton("Проверить обновления");
     controls->addWidget(update);
     controls->addStretch();
-    auto link = new QPushButton("Открыть релиз");
+    auto selected = std::make_shared<Release>();
+    auto install = new QPushButton("Установить");
+    install->setObjectName("primary");
+    install->hide();
+    controls->addWidget(install);
+    auto link = new QPushButton("Релиз");
     link->hide();
     controls->addWidget(link);
     controls->addWidget(button("", "Закрыть", [&] { dialog.accept(); }, "Закрыть"));
     QObject::connect(link, &QPushButton::clicked, &dialog,
                      [=] { QDesktopServices::openUrl(link->property("release").toUrl()); });
+    QObject::connect(install, &QPushButton::clicked, &dialog, [&] {
+        auto target = installTarget();
+        if (target.isEmpty() || selected->package.isEmpty())
+            return;
+        auto question = "Установить t-launcher Qt " + selected->version +
+                        " и перезапустить?\n"
+                        "Открытые сеансы терминала завершатся. Очередь передач сохранится.\n";
+#ifdef Q_OS_LINUX
+        question += "Система запросит разрешение на установку DEB.";
+#else
+        question+="Предыдущая версия останется рядом с приложением.";
+#endif
+        if (QMessageBox::question(&dialog, "Обновление", question,
+                                  QMessageBox::Yes | QMessageBox::Cancel,
+                                  QMessageBox::Cancel) != QMessageBox::Yes)
+            return;
+        Installer installer(&dialog, *selected, target);
+        if (installer.exec() == QDialog::Accepted) {
+            dialog.accept();
+            QTimer::singleShot(0, qApp, [] {
+                if (auto active = QApplication::activeModalWidget())
+                    active->close();
+                QApplication::closeAllWindows();
+                QCoreApplication::quit();
+            });
+        }
+    });
     QObject::connect(update, &QPushButton::clicked, &dialog, [&] {
         update->setEnabled(false);
         link->hide();
+        install->hide();
         status->setText("Проверяем GitHub…");
         checkUpdates(&dialog, [=](Release r, bool ok) {
             update->setEnabled(true);
+            *selected = r;
+            bool packaged = !installTarget().isEmpty();
+            install->setVisible(!r.package.isEmpty() && packaged);
             link->setVisible(!r.url.isEmpty());
             link->setProperty("release", r.url);
             status->setText(!ok ? "Не удалось проверить обновления. Проверьте доступ к GitHub."
                             : r.url.isEmpty()
                                 ? QString("Новых совместимых выпусков Qt нет.")
-                                : "Доступна версия " + r.version + ". Установите её из релиза.");
+                                : "Доступна версия " + r.version +
+                                      (packaged ? "." : " · Для установки откройте релиз."));
         });
     });
     if (check)

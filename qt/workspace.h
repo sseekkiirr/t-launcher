@@ -1513,11 +1513,16 @@ class Workspace : public QWidget {
         auto release = [](QString prefix) {
             QString name = prefix + "99.0.0-" + nativeSuffix();
             auto url = "https://github.com/sseekkiirr/t-launcher/releases/download/v99.0.0/" + name;
-            Arr assets{Obj{{"name", name}, {"browser_download_url", url}}};
+            Arr assets{Obj{{"name",name},{"browser_download_url",url},{"size",3},
+                {"digest","sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}}};
             return nativeRelease({Obj{{"tag_name", "v99.0.0"}, {"assets", assets}}});
         };
         if (!release("t-launcher-").url.isEmpty() || release("t-launcher-qt-").version != "99.0.0")
             return 33;
+        auto package=release("t-launcher-qt-");
+        auto digest=QCryptographicHash::hash("abc",QCryptographicHash::Sha256);
+        if(!package.verified(3,digest)||package.verified(4,digest)||package.verified(3,QByteArray(32,0))||
+           downloadSite(QUrl("https://github.com.invalid/test"))||downloadSite(QUrl("http://github.com/test")))return 34;
         auto shotSettings = qEnvironmentVariable("TL_SHOT");
         bool checked = false;
         QTimer::singleShot(0, this, [&] {

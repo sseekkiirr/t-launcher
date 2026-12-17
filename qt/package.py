@@ -51,7 +51,8 @@ def test_zip(archive, root, mac):
     env = dict(os.environ, TL_MODE='check', TL_PID='2147483646',
                TL_STAGE=str(stage), TL_CURRENT=str(current), TL_VERSION=version)
     if not mac:
-        env['PATH'] = os.environ['SystemRoot'] + r'\System32;' + os.environ['SystemRoot']
+        env['PATH'] = os.pathsep.join(str(Path(os.environ['SystemRoot'])/sub) for sub in
+                                     ('System32', 'System32/WindowsPowerShell/v1.0', 'System32/OpenSSH', ''))
         for key in ('QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH'):
             env.pop(key, None)
     for action in ('prepare', 'replace'):

@@ -1,7 +1,8 @@
 name: Native terminal
 on:
   push:
-    branches: [codex/qt-rewrite]
+    branches: [codex/qt-rewrite, main]
+    paths: ['qt/**', 'packaging/loopback.py', '.github/workflows/qt.yml']
 permissions:
   contents: read
 jobs:
