@@ -18,6 +18,7 @@ if (!uiOnly) {
 }
 app.on("browser-window-created", (_, win) => {
   const wc = win.webContents;
+  wc.setBackgroundThrottling(false);
   const send = wc.send.bind(wc);
   wc.send = (event, data, ...args) => {
     if (event === "transfer-progress" && data.phase === "interrupted")
