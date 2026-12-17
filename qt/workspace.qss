@@ -1,0 +1,34 @@
+QWidget { color:#e3e6f1; font-size:13px; }
+QWidget#window,QDialog,QMenu,QMessageBox,QInputDialog { background:#17191f; }
+QWidget#sidebar,QTreeWidget { background:#12141a; }
+QTreeWidget { border:none; outline:none; padding:4px; }
+QTreeWidget::item { padding:8px 3px; border-radius:6px; }
+QTreeWidget::item:hover,QPushButton:hover,QMenu::item:selected {background:#2b303b}
+QTreeWidget::item:selected,QPushButton:checked,QPushButton#play {background:#263849;color:#97d1ff}
+QPushButton { background:transparent; color:#b8bed0; border:0; padding:7px; border-radius:7px; }
+QPushButton#primary { background:#91caff; color:#101720; font-weight:bold; padding:9px 14px; }
+QPushButton#primary:hover { background:#b4dcff; }
+QPushButton#danger { color:#ff8996; }
+QLabel#heading {font-size:19px;font-weight:bold}
+QLabel#muted {color:#959eb0}
+QFrame#card {background:#24272f; border:1px solid #343842; border-radius:14px}
+QFrame#card[large="true"] {border-color:#88c7ff}
+QFrame#code,QLineEdit,QPlainTextEdit,QComboBox {background:#171a20; border:1px solid #363a46; border-radius:7px; padding:7px; selection-background-color:#375576}
+QFrame#code {border:0;padding:0}
+QLineEdit:focus,QPlainTextEdit:focus,QComboBox:focus {border-color:#88c7ff}
+QComboBox QAbstractItemView {background:#22262e;selection-background-color:#32475a}
+QScrollArea,QScrollArea>QWidget>QWidget {background:transparent;border:none}
+QSplitter::handle {background:#313540}
+QSplitter::handle:hover {background:#88c7ff}
+QTabBar::tab {background:#191c23;color:#9ba4b9;padding:7px 10px;margin:2px;border-radius:6px}
+QTabBar::tab:selected {background:#28394a;color:#9dd4ff}
+QScrollBar:vertical {width:8px;background:#17191f}
+QScrollBar::handle:vertical {background:#424957;min-height:20px;border-radius:4px}
+QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
+QMenu::item {padding:7px 16px}
+QTreeWidget::branch:selected {background:#12141a}
+QTabWidget::pane {border:0;background:#10151d}
+QTabBar {qproperty-drawBase:0}
+QTabBar::tab {padding:6px 10px}
+QPushButton#closeTab {padding:2px;border-radius:4px}
+QFrame#card QLabel#title {font-size:14px;font-weight:bold}

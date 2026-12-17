@@ -40,7 +40,7 @@ class Pty {
     pid_t child = -1;
 #endif
 public:
-    void start(QStringList args, short cols, short rows) {
+    void start(QStringList args, short cols, short rows, QString folder) {
 #ifdef Q_OS_WIN
         HANDLE reader, writer;
         if (!CreatePipe(&reader,&input,nullptr,0) || !CreatePipe(&output,&writer,nullptr,0))
@@ -62,8 +62,9 @@ public:
         auto exe = QDir::toNativeSeparators(QStandardPaths::findExecutable(args.first())).toStdWString();
         for (auto &arg : args) arg = quote(arg);
         auto command = args.join(' ').toStdWString();
+        auto cwd = QDir::toNativeSeparators(folder).toStdWString();
         if (exe.empty() || !CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,
-                  EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&si.StartupInfo,&pi))
+                  EXTENDED_STARTUPINFO_PRESENT,nullptr,folder.isEmpty()?nullptr:cwd.c_str(),&si.StartupInfo,&pi))
             qFatal("Cannot start terminal process: %lu",GetLastError());
         DeleteProcThreadAttributeList(si.lpAttributeList);
         CloseHandle(pi.hThread);
@@ -87,8 +88,10 @@ public:
         for (auto &s : strings) argv.push_back(s.data());
         argv.push_back(nullptr);
         winsize size{ushort(rows),ushort(cols),0,0};
+        auto cwd = QFile::encodeName(folder);
         child = forkpty(&fd,nullptr,nullptr,&size);
         if (!child) {
+            if (!cwd.isEmpty() && chdir(cwd.constData())) _exit(126);
             execvp(argv[0],argv.data());
             _exit(127);
         }

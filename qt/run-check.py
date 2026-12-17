@@ -33,3 +33,5 @@ if sys.platform == 'darwin':
     run('build/terminal','--exec','/bin/bash','--noprofile','--norc','-i')
 else:
     run('build/terminal')
+
+run("build/terminal", "--ui-check")

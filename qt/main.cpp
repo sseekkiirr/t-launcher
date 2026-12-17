@@ -174,7 +174,24 @@ public:
     }
     void grid(int w,int h) { resize(w*cw,h*ch); }
     void send(QByteArray s) { pty.pending+=s; }
-    Terminal(QStringList args) {
+    std::function<void()> exited;
+    QByteArray waiting,received;
+    void pasteCommand(QString code,bool run) {
+        offset=0;
+        auto before=pty.pending.size();
+        vterm_keyboard_start_paste(vt);
+        if(!run && code.contains('\n') && before==pty.pending.size()){
+            QApplication::clipboard()->setText(code);
+            QMessageBox::information(this,"Вставка","Эта оболочка может сразу выполнить строки при вставке. Команда скопирована в буфер обмена.");
+            return;
+        }
+        pty.pending+=code.toUtf8();
+        vterm_keyboard_end_paste(vt);
+        if(run) pty.pending+="\r";
+        setFocus();
+    }
+    Terminal(QStringList args, QString folder={}) {
+        setFocusPolicy(Qt::StrongFocus);
         setWindowTitle("t-launcher · "+args.first());
         setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         cw=qMax(1,fontMetrics().horizontalAdvance('M'));
@@ -209,29 +226,57 @@ public:
         },this);
         vterm_screen_reset(screen,1);
         grid(cols,rows);
-        pty.start(args,cols,rows);
+        pty.start(args,cols,rows,folder);
         connect(&timer,&QTimer::timeout,this,[this]{
             for(int i=0;i<8;i++){
                 auto data=pty.readData();
                 if(data.isEmpty()) break;
+                if(!waiting.isEmpty()){
+                    received+=data;
+                    if(received.contains(waiting)) {
+                        waiting.clear(); received.clear();
+                    } else received=received.right(waiting.size());
+                }
                 vterm_input_write(vt,data.constData(),data.size());
                 vterm_screen_flush_damage(screen);
                 update();
             }
             pty.flush();
-            if(pty.finished()) { timer.stop(); close(); }
+            if(pty.finished()) { timer.stop(); if(exited) exited(); else close(); }
         });
         timer.start(12);
     }
     ~Terminal() override { vterm_free(vt); }
 };
 
+#include "workspace.h"
 #ifdef TL_CHECK
 #include "check.h"
 #endif
 int main(int argc,char **argv) {
     QApplication app(argc,argv);
     auto args=app.arguments().mid(1);
+    bool checkUI=args.value(0)=="--ui-check";
+#ifndef TL_CHECK
+    if(args.isEmpty() || checkUI) {
+#else
+    if(checkUI) {
+#endif
+        app.setApplicationName("t-launcher-qt");
+        app.setStyle("Fusion");
+        QTemporaryDir sandbox;
+        bool test=!args.isEmpty();
+        if(test && !sandbox.isValid()) return 1;
+        try {
+        Workspace window(test?sandbox.path():QStandardPaths::writableLocation(QStandardPaths::AppDataLocation),test);
+        window.show();
+        if(test) return window.check();
+        return app.exec();
+        } catch(const std::exception &e) {
+            QMessageBox::critical(nullptr,"t-launcher",QString::fromUtf8(e.what()));
+            return 1;
+        }
+    }
     if(args.isEmpty()) {
 #ifdef Q_OS_WIN
         args={"powershell.exe","-NoLogo"};
