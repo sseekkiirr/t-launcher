@@ -402,7 +402,7 @@ class Queue {
     }
     bool pending = false, held = false;
     for (auto v : list) {
-      auto state = v.toObject()["state"];
+      auto state = v.toObject().value("state");
       pending |= state == "pending";
       held |= state == "paused";
     }
