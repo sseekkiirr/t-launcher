@@ -8,7 +8,11 @@ def run(*args):
     print(text)
     if result.returncode:
         errors = [s for s in text.splitlines() if 'error' in s.lower()]
-        print('::error::' + ' '.join((errors + text.splitlines()[:6]) if errors else text.splitlines()[-10:])[:1200])
+        trace = ''
+        if os.path.exists('terminal-check.log'):
+            with open('terminal-check.log',encoding='utf8') as log:
+                trace = log.read()
+        print(f'::error::{args[0]} exit={result.returncode} {trace} ' + ' '.join(text.splitlines())[:700])
         sys.exit(1)
 
 if sys.platform == 'win32':
