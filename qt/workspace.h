@@ -1,5 +1,6 @@
 #pragma once
 #include "explorer.h"
+#include "ssh-errors.h"
 #include "project-options.h"
 #include "transfers.h"
 
@@ -390,14 +391,7 @@ class Workspace : public QWidget {
                 args << "-i" << key;
             args << "--" << host;
             marker = "777;" + id();
-            QString command;
-            if (!folder.isEmpty() && folder != "~") {
-                bool home = folder.startsWith("~/");
-                if (home)
-                    folder = folder.mid(2);
-                command = ("cd -- " + QString(home ? "$HOME/" : "") + "'" +
-                           folder.replace("'", "'\\''") + "' && ");
-            }
+            QString command = "cd -- " + shellDirectory(folder) + " || exit 72; ";
             args << (command + "printf '\\033]" + marker +
                      "\\007' && exec \"${SHELL:-/bin/sh}\" -i");
             folder.clear();
@@ -421,27 +415,26 @@ class Workspace : public QWidget {
                 terminal->setToolTip("Сеанс завершён. Откройте новую вкладку.");
                 return;
             }
-            auto diagnostic = QString::fromUtf8(terminal->received).toLower();
             bool lost = terminal->connected.isValid();
-            bool network = diagnostic.contains(
-                QRegularExpression("timed out|timeout, server|network is|no route|connection "
-                                   "(reset|refused|closed)|broken pipe|could not resolve"));
             auto status = terminal->exitCode();
-            if (status != 255) {
-                terminal->message(lost ? "[SSH завершён]" : "[SSH · проверьте рабочую папку]");
+            if (lost && status != 255) {
+                terminal->message("[SSH завершён]");
                 return;
             }
-            terminal->message(lost || network
-                                  ? "[Связь прервана. Проверьте сеть, VPN, адрес и порт.]"
-                              : diagnostic.contains("host key") ||
-                                      diagnostic.contains("identification has changed")
-                                  ? "[Сверьте ключ сервера с администратором.]"
-                                  : "[Проверьте имя пользователя и ключ SSH.]");
+            if (!lost && status == 72) {
+                terminal->message("[Не удалось открыть рабочую папку. Проверьте путь и права доступа.]");
+                return;
+            }
+            auto diagnosis = lost ? ssh::Diagnosis{"Связь прервана. Проверьте сеть и VPN.", true}
+                                  : ssh::diagnose(QString::fromUtf8(terminal->received));
+            if (diagnosis.hint.isEmpty())
+                diagnosis.hint = "Не удалось открыть сеанс. Проверьте сообщение SSH выше.";
+            terminal->message(QString("[SSH · код %1 · %2]").arg(status).arg(diagnosis.hint));
             int attempts = page->property("attempts").toInt();
             if (lost && terminal->connected.elapsed() >= 30000)
                 attempts = 0;
             if (!find(projects, uid)["autoReconnect"].toBool() || attempts >= 3 ||
-                (!lost && (!network || !attempts)))
+                status != 255 || !diagnosis.network || (!lost && !attempts))
                 return;
             int delay = 3 << attempts;
             page->setProperty("attempts", attempts + 1);
@@ -465,7 +458,8 @@ class Workspace : public QWidget {
         if (tabs == sessions->currentWidget() && page == tabs->currentWidget() && !retry)
             terminal->setFocus();
     }
-    void addTab(QTabWidget *tabs, QString name = {}, QString folder = {}, QVariant local = false) {
+    void addTab(QTabWidget *tabs, QString name = {}, QString folder = {}, QVariant local = false,
+                bool select = true) {
         auto page = new QStackedWidget;
         page->setProperty("folder", folder);
         page->setProperty("local", local);
@@ -515,10 +509,11 @@ class Workspace : public QWidget {
         closeButton->setObjectName("closeTab");
         closeButton->setIconSize({14, 14});
         tabs->tabBar()->setTabButton(i, QTabBar::RightSide, closeButton);
-        tabs->setCurrentIndex(i);
+        if (select)
+            tabs->setCurrentIndex(i);
         hints();
         if (!loading)
-            launch(tabs, i, !folder.isEmpty() || current()["autoConnect"].toBool());
+            launch(tabs, i, !folder.isEmpty());
     }
     QTabWidget *makeTabs() {
         auto tabs = new QTabWidget;
@@ -582,9 +577,30 @@ class Workspace : public QWidget {
         tabs->setCurrentIndex(qBound(0, p["qtIndex"].toInt(), tabs->count() - 1));
         return tabs;
     }
-    void activate(QString key) {
+    static int autoTarget(QTabWidget *tabs) {
+        if (!tabs->currentWidget() || !tabs->currentWidget()->property("local").isValid())
+            return -1;
+        // An all-local project needs a separate SSH tab. Never reuse an ambiguous legacy tab.
+        int target = -1;
+        bool onlyLocal = true;
+        for (int i = 0; i < tabs->count(); ++i) {
+            auto page = static_cast<QStackedWidget *>(tabs->widget(i));
+            auto local = page->property("local");
+            onlyLocal &= local.toBool();
+            if (!local.isValid() || local.toBool())
+                continue;
+            if (page->property("pending").toBool() ||
+                (page->count() > 1 && !page->currentWidget()->property("closed").toBool()))
+                return -1;
+            if (target < 0 || i == tabs->currentIndex())
+                target = i;
+        }
+        return onlyLocal ? tabs->count() : target;
+    }
+    void activate(QString key, bool enabled = false) {
         if (find(projects, key).isEmpty())
             return;
+        bool entering = key != active || !terminals.contains(key);
         remember();
         loading = true;
         active = key;
@@ -606,8 +622,29 @@ class Workspace : public QWidget {
             exploring.value(active, p["rememberLayout"].toBool() && p["qtExploring"].toBool()));
         refresh();
         layoutMode(p["rememberLayout"].toBool() ? str(p, "qtMode") : "");
-        launch(t, t->currentIndex(), p["autoConnect"].toBool());
+        launch(t, t->currentIndex());
+        if ((entering || enabled) && p["autoConnect"].toBool() && !str(p, "host").isEmpty()) {
+            int index = autoTarget(t);
+            if (index == t->count())
+                addTab(t, {}, {}, false, false);
+            if (index >= 0) {
+                auto page = static_cast<QStackedWidget *>(t->widget(index));
+                if (page->currentWidget()->property("closed").toBool()) {
+                    auto old = page->currentWidget();
+                    page->removeWidget(old);
+                    old->deleteLater();
+                }
+                page->setProperty("attempts", 0);
+                launch(t, index, true);
+            }
+        }
         save();
+    }
+    static bool localInRemoteProject(const Obj &project, QWidget *page) {
+        return !str(project, "host").isEmpty() && page->property("local").toBool();
+    }
+    static bool invalidCommand(const QString &text) {
+        return text.contains(QRegularExpression("[\\x00-\\x08\\x0b-\\x1f\\x7f]"));
     }
     void issue(QString code, bool run, const QString &pid) {
         auto tabs = terminals.value(active);
@@ -615,8 +652,8 @@ class Workspace : public QWidget {
         if (mode == "small")
             layoutMode("");
         auto p = current();
-        if (!pid.isEmpty() && (pid != active || (!str(p, "host").isEmpty() &&
-                                                page->property("local").toBool()))) {
+        const bool localOverride = localInRemoteProject(p, page);
+        if (!pid.isEmpty() && (pid != active || localOverride)) {
             QMessageBox::warning(this, "Команда проекта",
                                  "Эта команда предназначена для другого сеанса. "
                                  "Выберите SSH-вкладку проекта.");
@@ -629,7 +666,7 @@ class Workspace : public QWidget {
             return;
         }
         if (run && p["useSudo"].toBool() && !str(p, "credentialId").isEmpty() &&
-            !page->property("local").toBool() && code.contains(QRegularExpression("^sudo\\s+")) &&
+            !localOverride && code.contains(QRegularExpression("^sudo\\s+")) &&
             !code.contains(QRegularExpression("[\\x00-\\x1f\\x7f]"))) {
             runSudo(this, term, p, code);
             return;
@@ -785,6 +822,10 @@ class Workspace : public QWidget {
                     QMessageBox::warning(&d, "t-launcher", "Заполните название и команду.");
                     return;
                 }
+                if (code && invalidCommand(code->toPlainText())) {
+                    QMessageBox::warning(&d, "Команда", "Удалите управляющие символы из команды.");
+                    return;
+                }
                 if (host && options.remote() &&
                     (!host->text().trimmed().contains(
                          QRegularExpression("\\A(?!-)[a-zA-Z0-9_.@:-]+\\z")) ||
@@ -919,7 +960,8 @@ class Workspace : public QWidget {
                 }
                 themes();
                 bindKeys();
-                activate(remove ? projects.first()["id"].toString() : uid);
+                activate(remove ? projects.first()["id"].toString() : uid,
+                         !remove && !before["autoConnect"].toBool() && item["autoConnect"].toBool());
                 return;
             }
             item["code"] = code->toPlainText();

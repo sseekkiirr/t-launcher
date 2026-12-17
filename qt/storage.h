@@ -1,5 +1,6 @@
 #pragma once
 #include <QtCore>
+#include "ssh-errors.h"
 #include <cstring>
 #ifndef Q_OS_WIN
 #include <sys/stat.h>
@@ -123,7 +124,12 @@ class Sftp {
                 timer.elapsed() > 35000)) {
         auto err =
             QString::fromUtf8(ssh.readAllStandardError()).right(600).trimmed();
-        throw err.isEmpty() ? QString("Соединение SFTP прервано") : err;
+        if (err.isEmpty())
+          throw timer.elapsed() > 35000
+                    ? QString("Сервер SFTP не ответил вовремя. Проверьте сеть и VPN.")
+                    : QString("Соединение SFTP прервано");
+        auto hint = ssh::diagnose(err).hint;
+        throw hint.isEmpty() ? err : hint + "\n" + err;
       }
     }
     return b;
