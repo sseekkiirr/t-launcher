@@ -85,7 +85,12 @@ const icons = {
 const { call } = window.bridge,
   uid = () => crypto.randomUUID(),
   terms = new Map();
-const localMachine = navigator.platform.startsWith("Mac") ? "Mac" : "Linux";
+const windows = navigator.platform.startsWith("Win");
+const localMachine = navigator.platform.startsWith("Mac")
+  ? "Mac"
+  : windows
+    ? "Windows"
+    : "Linux";
 const error = (e) => alert(e.message.replace(/^.*?Error: /, ""));
 window.onunhandledrejection = (e) => error(e.reason);
 window.bridge.output((id, s, done, reason) => {
@@ -1926,41 +1931,45 @@ function App({ initial }) {
                       и папки.
                     </small>
                   </label>
-                  <label>
-                    Пароль sudo
-                    {field(
-                      "password",
-                      form.hasSecret
-                        ? "Сохранён · введите для замены"
-                        : "Необязательно",
-                      false,
-                      "password",
-                    )}
-                  </label>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={!!form.auto}
-                      onChange={(e) =>
-                        edit({ ...form, auto: e.target.checked })
-                      }
-                    />{" "}
-                    Использовать пароль для карточек sudo
-                  </label>
-                  {form.hasSecret && (
-                    <label>
-                      <input
-                        type="checkbox"
-                        onChange={(e) =>
-                          edit({ ...form, clear: e.target.checked })
-                        }
-                      />{" "}
-                      Удалить пароль
-                    </label>
+                  {(!windows || remote) && (
+                    <>
+                      <label>
+                        Пароль sudo
+                        {field(
+                          "password",
+                          form.hasSecret
+                            ? "Сохранён · введите для замены"
+                            : "Необязательно",
+                          false,
+                          "password",
+                        )}
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={!!form.auto}
+                          onChange={(e) =>
+                            edit({ ...form, auto: e.target.checked })
+                          }
+                        />{" "}
+                        Использовать пароль для карточек sudo
+                      </label>
+                      {form.hasSecret && (
+                        <label>
+                          <input
+                            type="checkbox"
+                            onChange={(e) =>
+                              edit({ ...form, clear: e.target.checked })
+                            }
+                          />{" "}
+                          Удалить пароль
+                        </label>
+                      )}
+                      <small>
+                        При смене SSH-подключения сохранённый пароль удаляется.
+                      </small>
+                    </>
                   )}
-                  <small>
-                    При смене SSH-подключения сохранённый пароль удаляется.
-                  </small>
                 </>
               ) : (
                 <>

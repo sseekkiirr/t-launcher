@@ -1,6 +1,6 @@
 {
   "name": "t-launcher",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
@@ -11,6 +11,7 @@
     "test:syntax": "npm run build && node run-smoke.cjs --syntax",
     "test:ui": "npm run build && node run-smoke.cjs --ui",
     "test": "npm run build && node test-storage.cjs && node run-smoke.cjs",
+    "windows": "npm run build && node packaging/windows.cjs",
     "linux": "npm run build && node packaging/linux.cjs",
     "mac": "npm run build && node packaging/mac.cjs"
   },
@@ -27,6 +28,7 @@
     "vite": "^8.4.4"
   },
   "devDependencies": {
-    "prettier": "^3.10.3"
+    "prettier": "^3.10.3",
+    "resedit": "^3.1.1"
   }
 }

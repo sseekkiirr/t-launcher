@@ -1,6 +1,8 @@
 const { sshHint } = require("./ssh-errors.cjs");
 const fs = require("node:fs/promises");
-const path = require("node:path").posix;
+const nativePath = require("node:path");
+const path = nativePath.posix;
+const windows = process.platform === "win32";
 const os = require("node:os");
 const { spawn } = require("node:child_process");
 // ssh2-streams captures the legacy alias once when loaded.
@@ -18,6 +20,9 @@ function checkName(name) {
     name === "." ||
     name === ".." ||
     name.includes("/") ||
+    (windows &&
+      (/[\\:*?"<>|]|[. ]$/.test(name) ||
+        /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))) ||
     name.includes("\0")
   )
     throw Error("Недопустимое имя файла");
@@ -199,10 +204,16 @@ async function remove(io, p) {
 }
 async function files(io, action, folder, name) {
   const raw = folder || "~";
-  const absolute = raw.startsWith("/")
+  const paths = io === local ? nativePath : path;
+  const absolute = paths.isAbsolute(raw)
     ? raw
-    : path.join(await io.home(), raw.replace(/^~(\/|$)/, ""));
-  const dir = await io.realpath(absolute);
+    : paths.join(
+        await io.home(),
+        raw.replace(io === local && windows ? /^~([\\/]|$)/ : /^~(\/|$)/, ""),
+      );
+  const resolved = await io.realpath(absolute);
+  const dir =
+    io === local && windows ? resolved.replaceAll("\\", "/") : resolved;
   if (action === "delete") {
     await remove(io, path.join(dir, checkName(name)));
     return {};
@@ -212,7 +223,7 @@ async function files(io, action, folder, name) {
     ...item,
     path: path.join(dir, item.name),
   }));
-  return { path: dir, parent: path.dirname(dir), items };
+  return { path: dir, parent: paths.dirname(dir), items };
 }
 async function tree(io, source, signal) {
   const dirs = [],

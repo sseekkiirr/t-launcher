@@ -21,6 +21,8 @@ jobs:
             target: linux
           - os: macos-15
             target: mac
+          - os: windows-2022
+            target: windows
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -32,6 +34,7 @@ jobs:
           node-version: 24
           cache: npm
       - name: Check release version
+        shell: bash
         run: |
           echo "VERSION=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
@@ -55,6 +58,12 @@ jobs:
           npm run mac
           node packaging/check-app.cjs
           ditto -c -k --keepParent release/t-launcher.app "release/t-launcher-${VERSION}-macos-arm64.zip"
+      - name: Build Windows x64 ZIP
+        if: matrix.target == 'windows'
+        run: npm run windows
+      - name: Test Windows ZIP and PowerShell
+        if: matrix.target == 'windows'
+        run: ./packaging/check-windows.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
@@ -81,6 +90,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         working-directory: packages
         run: |
+          version="${GITHUB_REF_NAME#v}"
+          test -s "t-launcher-$version-windows-x64.zip"
+          test -s "t-launcher-$version-macos-arm64.zip"
+          test -s "t-launcher_${version}_amd64.deb"
           sha256sum *.deb *.zip > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "t-launcher $GITHUB_REF_NAME" \
@@ -89,6 +102,8 @@ jobs:
           **macOS · Apple Silicon** — распакуйте ZIP и перенесите t-launcher.app в «Программы». Сборка с локальной подписью, без нотариального заверения Apple.
 
           **Linux · x86-64** — пакет .deb проверен на Ubuntu 22.04. В папке загрузки выполните `sudo apt install ./t-launcher_*_amd64.deb`.
+
+          **Windows · x64** — распакуйте ZIP целиком и запустите t-launcher.exe. Встроенный терминал использует Windows PowerShell. Сборка без цифровой подписи.
 
           Контрольные суммы файлов приведены в SHA256SUMS.' \
             *.deb *.zip SHA256SUMS

@@ -21,9 +21,10 @@ module.exports = function runtime(res) {
     copy(file, path.join(app, file));
   const pty = "node_modules/node-pty";
   const mac = process.platform === "darwin";
-  const native = mac
-    ? "prebuilds/darwin-" + process.arch
-    : "build/Release/pty.node";
+  const native =
+    process.platform === "linux"
+      ? "build/Release/pty.node"
+      : path.join("prebuilds", process.platform + "-" + process.arch);
   copy(
     mac ? "packaging/rocket-mac.png" : "packaging/rocket.png",
     path.join(app, "rocket.png"),

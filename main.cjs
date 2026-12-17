@@ -27,7 +27,17 @@ const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 const sessions = new Map();
 let win, state, file;
 const mac = process.platform === "darwin";
-const localMachine = mac ? "Mac" : "Linux";
+const windows = process.platform === "win32";
+const localMachine = mac ? "Mac" : windows ? "Windows" : "Linux";
+const shell = windows
+  ? path.join(
+      process.env.SystemRoot,
+      "System32",
+      "WindowsPowerShell",
+      "v1.0",
+      "powershell.exe",
+    )
+  : process.env.SHELL || (mac ? "/bin/zsh" : "/bin/bash");
 const project = (id) => {
   const p = state.projects.find((p) => p.id === id);
   if (!p) throw Error("Проект закрыт");
@@ -295,7 +305,7 @@ async function transfer(
     route,
     project: p.name,
     source,
-    destination: path.join(folder, name),
+    destination: (toLocal ? path : path.posix).join(folder, name),
   };
   let manual = !!restored?.manual,
     started = restored ? restored.started !== false : false;
@@ -670,7 +680,7 @@ const api = {
     const p = location?.local ? {} : { ...project(pid) };
     if (location) p.folder = location.folder;
     const proc = pty.spawn(
-      p.host ? "ssh" : process.env.SHELL || (mac ? "/bin/zsh" : "/bin/bash"),
+      p.host ? "ssh" : shell,
       p.host
         ? [
             "-tt",
@@ -681,7 +691,9 @@ const api = {
             ...sshArgs(p),
             sshSession(p, id),
           ]
-        : ["-l"],
+        : windows
+          ? ["-NoLogo"]
+          : ["-l"],
       {
         cwd: p.host ? home : localPath(p),
         cols,
@@ -738,6 +750,7 @@ const api = {
     const p = project(pid),
       card = state.cards.find((c) => c.id === cid && (!c.pid || c.pid === pid));
     if (
+      (windows && !p.host) ||
       !card ||
       !p.auto ||
       !p.secret ||
@@ -790,18 +803,24 @@ app.whenReady().then(() => {
           [
             "Содержимое папки",
             "Включая скрытые файлы",
-            "ls -lah",
+            windows ? "Get-ChildItem -Force" : "ls -lah",
             "Files",
             "mac",
           ],
           [
             "Свободное место",
             "Проверить место на диске",
-            "df -h .",
+            windows ? "Get-PSDrive -PSProvider FileSystem" : "df -h .",
             "HardDrive",
-            "",
+            windows ? "mac" : "",
           ],
-          ["Система", "Узнать версию ядра", "uname -a", "Monitor", ""],
+          [
+            "Система",
+            "Узнать версию ядра",
+            windows ? "[Environment]::OSVersion" : "uname -a",
+            "Monitor",
+            windows ? "mac" : "",
+          ],
         ].map(([name, desc, code, icon, pid]) => ({
           id: randomUUID(),
           name,
@@ -811,6 +830,7 @@ app.whenReady().then(() => {
           pid,
         })),
       };
+  if (windows) app.setAppUserModelId("t-launcher.desktop");
   const icon = path.join(
     __dirname,
     app.isPackaged
