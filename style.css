@@ -1287,3 +1287,17 @@ article.expandedCard {
   background: var(--app-accent);
   border-radius: 50%;
 }
+article:not(.expandedCard) .commandLine pre {
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+article.expandedCard .commandLine pre {
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+article[data-tinted] .run {
+  color: var(--card-color);
+  background: color-mix(in srgb, var(--card-color) 14%, transparent);
+}
