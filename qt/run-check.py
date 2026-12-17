@@ -37,3 +37,4 @@ else:
 run("build/terminal", "--ui-check")
 run("build/terminal", "--safety-check")
 run("build/terminal", "--group-check")
+run("build/terminal", "--layout-check")

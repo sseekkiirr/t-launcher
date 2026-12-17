@@ -301,7 +301,8 @@ int main(int argc,char **argv) {
     auto args=app.arguments().mid(1);
     bool safety=args.value(0)=="--safety-check";
     bool groups=args.value(0)=="--group-check";
-    bool checkUI=groups || safety || args.value(0)=="--ui-check";
+    bool layout=args.value(0)=="--layout-check";
+    bool checkUI=layout || groups || safety || args.value(0)=="--ui-check";
 #ifndef TL_CHECK
     if(args.isEmpty() || checkUI) {
 #else
@@ -315,6 +316,7 @@ int main(int argc,char **argv) {
         try {
         Workspace window(test?sandbox.path():QStandardPaths::writableLocation(QStandardPaths::AppDataLocation),test);
         window.show();
+        if(layout) return window.checkLayout();
         if(groups) return window.checkGroups();
         if(safety) return window.checkSafety();
         if(test) return window.check();

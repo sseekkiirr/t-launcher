@@ -99,7 +99,7 @@ inline int ui::Workspace::checkSafety() {
         input != "\033[200~echo first\necho second\033[201~")
         return 38;
     input.clear();
-    tabs->setTabText(1, "SSH 1");
+    setTabName(tabs, 1, "SSH 1");
     remember();
     save();
     service->shutdown();

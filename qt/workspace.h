@@ -305,7 +305,6 @@ class Workspace : public QWidget {
         db["projects"] = projects;
         db["cards"] = cards;
         db["outer"] = QString::fromLatin1(outer->saveState().toBase64());
-        db["horizontal"] = QString::fromLatin1(horizontal->saveState().toBase64());
         QSaveFile out(file);
         auto bytes = QJsonDocument(db).toJson();
         if (!out.open(QFile::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit())
@@ -323,7 +322,9 @@ class Workspace : public QWidget {
         auto t = terminals[active];
         Arr rows;
         for (int i = 0; i < t->count(); ++i) {
-            Obj tab{{"name", t->tabText(i)}};
+            auto page = t->widget(i);
+            Obj tab{{"name", page->property("customName").toString()},
+                    {"number", page->property("tabNumber").toInt()}};
             auto local = t->widget(i)->property("local");
             if (local.isValid())
                 tab["local"] = local.toBool();
@@ -331,29 +332,37 @@ class Workspace : public QWidget {
         }
         p["qtTabs"] = rows;
         p["qtIndex"] = t->currentIndex();
+        p["qtSidebar"] = QString::fromLatin1(horizontal->saveState().toBase64());
+        p["qtHideGroups"] = hideGroups;
+        if (mode.isEmpty() && sessions->isVisible())
+            t->setProperty("normalHeight", sessions->height());
         if (p["rememberLayout"].toBool()) {
             p["qtExploring"] = exploring.value(active);
             if (auto e = explorers.value(active))
                 p["qtExplorer"] = e->view();
             p["qtGroup"] = selected;
             p["qtMode"] = mode;
-            if (mode.isEmpty())
-                p["qtHeight"] = sessions->height();
+            p["qtHeight"] = t->property("normalHeight").toInt();
         }
         put(projects, p);
     }
-    void layoutMode(QString value) {
-        mode = value;
-        vertical->widget(0)->setVisible(mode != "full");
+    bool hideGroups = false;
+    QByteArray initialSidebar;
+    void layoutMode(QString value, bool restoring = false) {
         auto tabs = terminals.value(active);
         if (!tabs)
             return;
-        sessions->setMinimumHeight(1);
+        if (!restoring && mode.isEmpty() && sessions->isVisible())
+            tabs->setProperty("normalHeight", sessions->height());
+        mode = value;
+        tabs->setProperty("terminalMode", mode);
+        vertical->widget(0)->setVisible(mode != "full");
+        sessions->setMinimumHeight(mode.isEmpty() ? 130 : 1);
         sessions->setMaximumHeight(mode == "small" ? tabs->tabBar()->sizeHint().height() + 8
                                                    : QWIDGETSIZE_MAX);
         if (mode.isEmpty()) {
-            int h = current()["rememberLayout"].toBool() ? current()["qtHeight"].toInt(245) : 245;
-            vertical->setSizes({qMax(130, vertical->height() - h), h});
+            int h = qMax(130, tabs->property("normalHeight").toInt());
+            vertical->setSizes({qMax(1, vertical->height() - vertical->handleWidth() - h), h});
         }
     }
     void plugState(QTabWidget *tabs, QStackedWidget *page) {
@@ -478,11 +487,44 @@ class Workspace : public QWidget {
         if (tabs == sessions->currentWidget() && page == tabs->currentWidget() && !retry)
             terminal->setFocus();
     }
+    static QString tabPrefix(bool remote, QVariant local) {
+        return !local.isValid() ? "Вкладка " : remote && !local.toBool() ? "SSH " : "Терминал ";
+    }
+    static int nextNumber(QTabWidget *tabs) {
+        QSet<int> used;
+        for (int i = 0; i < tabs->count(); ++i)
+            used.insert(tabs->widget(i)->property("tabNumber").toInt());
+        int n = 1;
+        while (used.contains(n))
+            ++n;
+        return n;
+    }
+    static QString automaticName(QTabWidget *tabs, QWidget *page) {
+        return tabPrefix(tabs->property("remote").toBool(), page->property("local")) +
+               QString::number(page->property("tabNumber").toInt());
+    }
+    static void setTabName(QTabWidget *tabs, int index, QString name) {
+        auto page = tabs->widget(index);
+        if (!page)
+            return;
+        name = name.trimmed();
+        page->setProperty("customName", name);
+        tabs->setTabText(index, name.isEmpty() ? automaticName(tabs, page) : name);
+    }
+    static void normalizeSingleTab(QTabWidget *tabs) {
+        if (tabs->count() == 1) {
+            auto page = tabs->widget(0);
+            page->setProperty("tabNumber", 1);
+            setTabName(tabs, 0, page->property("customName").toString());
+        }
+    }
     void addTab(QTabWidget *tabs, QString name = {}, QString folder = {}, QVariant local = false,
-                bool select = true) {
+                bool select = true, int number = 0) {
         auto page = new QStackedWidget;
         page->setProperty("folder", folder);
         page->setProperty("local", local);
+        page->setProperty("tabNumber", number > 0 ? number : nextNumber(tabs));
+        page->setProperty("customName", name);
         auto hint = label("Нажмите «Подключиться», чтобы начать сеанс SSH.", "muted");
         hint->setAlignment(Qt::AlignCenter);
         if (local.isValid()) {
@@ -503,6 +545,7 @@ class Workspace : public QWidget {
                     if (tabs != sessions->currentWidget() || tabs->currentWidget() != page)
                         return;
                     page->setProperty("local", here);
+                    setTabName(tabs, tabs->indexOf(page), page->property("customName").toString());
                     page->removeWidget(choice);
                     choice->deleteLater();
                     page->addWidget(hint);
@@ -517,10 +560,7 @@ class Workspace : public QWidget {
             hint->hide();
             page->addWidget(choice);
         }
-        if (name.isEmpty())
-            name = (local.toBool() || str(current(), "host").isEmpty() ? "Терминал " : "SSH ") +
-                   QString::number(tabs->count() + 1);
-        int i = tabs->addTab(page, name);
+        int i = tabs->addTab(page, name.isEmpty() ? automaticName(tabs, page) : name);
         auto closeButton = button("X", "Закрыть вкладку", [tabs, page] {
             int n = tabs->indexOf(page);
             if (n >= 0)
@@ -538,6 +578,7 @@ class Workspace : public QWidget {
     QTabWidget *makeTabs() {
         auto tabs = new QTabWidget;
         tabs->setDocumentMode(true);
+        tabs->setProperty("remote", !str(current(), "host").isEmpty());
         tabs->setMovable(true);
 
         tabs->setMinimumSize(1, 1);
@@ -559,15 +600,22 @@ class Workspace : public QWidget {
             page->deleteLater();
             if (!tabs->count())
                 addTab(tabs);
+            else
+                normalizeSingleTab(tabs);
         });
         auto rename = [=](int i) {
             if (i < 0)
                 return;
-            auto name = QInputDialog::getText(this, "Вкладка терминала", "Название",
-                                              QLineEdit::Normal, tabs->tabText(i))
-                            .trimmed();
-            if (!name.isEmpty())
-                tabs->setTabText(i, name);
+            auto page = tabs->widget(i);
+            QInputDialog dialog(this);
+            dialog.setWindowTitle("Переименовать вкладку");
+            dialog.setLabelText("Оставьте поле пустым для названия «" +
+                                automaticName(tabs, page) + "»");
+            dialog.setTextValue(page->property("customName").toString());
+            dialog.setOkButtonText("Сохранить");
+            dialog.setCancelButtonText("Отмена");
+            if (dialog.exec() == QDialog::Accepted)
+                setTabName(tabs, tabs->indexOf(page), dialog.textValue());
         };
         connect(tabs, &QTabWidget::tabBarDoubleClicked, this, rename);
         tabs->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -583,6 +631,13 @@ class Workspace : public QWidget {
         sessions->addWidget(tabs);
         terminals[active] = tabs;
         auto p = current();
+        struct SavedTab {
+            QString name;
+            QVariant local;
+            int number;
+        };
+        QList<SavedTab> rows;
+        QSet<int> reserved;
         for (auto v : p["qtTabs"].toArray()) {
             auto tab = v.toObject();
             QVariant local;
@@ -590,10 +645,37 @@ class Workspace : public QWidget {
                 local = tab["local"].toBool();
             else if (str(p, "host").isEmpty())
                 local = false;
-            addTab(tabs, v.isString() ? v.toString() : str(tab, "name"), {}, local);
+            QString name = v.isString() ? v.toString() : str(tab, "name");
+            int number = tab["number"].toInt();
+            // Older Qt profiles stored only the displayed title. Never infer the host from it.
+            if (number <= 0 && local.isValid()) {
+                auto prefix = tabPrefix(tabs->property("remote").toBool(), local);
+                int suffix = name.mid(prefix.size()).toInt();
+                if (suffix > 0 && name == prefix + QString::number(suffix)) {
+                    number = suffix;
+                    name.clear();
+                }
+            }
+            if (number <= 0 || reserved.contains(number))
+                number = 0;
+            else
+                reserved.insert(number);
+            rows.append({name, local, number});
+        }
+        // Reserve known numbers before filling gaps left by legacy custom names or duplicates.
+        int available = 1;
+        for (const auto &row : rows) {
+            int number = row.number;
+            if (!number) {
+                while (reserved.contains(available))
+                    ++available;
+                number = available++;
+            }
+            addTab(tabs, row.name, {}, row.local, true, number);
         }
         if (!tabs->count())
             addTab(tabs);
+        normalizeSingleTab(tabs);
         tabs->setCurrentIndex(qBound(0, p["qtIndex"].toInt(), tabs->count() - 1));
         return tabs;
     }
@@ -631,9 +713,17 @@ class Workspace : public QWidget {
         address->setText((str(p, "host").isEmpty() ? "Локальный" : str(p, "host")) + " · " +
                          str(p, "folder"));
         auto t = terminals.value(active);
-        if (!t)
+        if (!t) {
             t = makeTabs();
+            const bool restore = p["rememberLayout"].toBool();
+            t->setProperty("normalHeight", restore ? p["qtHeight"].toInt(260) : 260);
+            t->setProperty("terminalMode", restore ? str(p, "qtMode") : QString());
+        }
         sessions->setCurrentWidget(t);
+        hideGroups = p["qtHideGroups"].toBool();
+        auto sidebar = QByteArray::fromBase64(str(p, "qtSidebar").toLatin1());
+        if (sidebar.isEmpty() || !horizontal->restoreState(sidebar))
+            horizontal->restoreState(initialSidebar);
         auto view = commandViews.value(key);
         if (!commandViews.contains(key) && p["rememberLayout"].toBool())
             view.group = str(p, "qtGroup");
@@ -646,7 +736,7 @@ class Workspace : public QWidget {
         showFiles(
             exploring.value(active, p["rememberLayout"].toBool() && p["qtExploring"].toBool()));
         refresh();
-        layoutMode(p["rememberLayout"].toBool() ? str(p, "qtMode") : "");
+        layoutMode(t->property("terminalMode").toString(), true);
         launch(t, t->currentIndex());
         if ((entering || enabled) && p["autoConnect"].toBool() && !str(p, "host").isEmpty()) {
             int index = autoTarget(t);
@@ -1165,7 +1255,7 @@ class Workspace : public QWidget {
             } else if (!selected.isEmpty() && selected != ungrouped)
                 view->setCurrentItem(nodes.value(selected));
             toggleGroups->setVisible(nodes.size() > 1);
-            groups->setVisible(nodes.size() > 1 && !db["hideGroups"].toBool());
+            groups->setVisible(nodes.size() > 1 && !hideGroups);
         }
         for (auto key : nodes.keys())
             if (!key.isEmpty())
@@ -1624,8 +1714,8 @@ class Workspace : public QWidget {
         commands->setContentsMargins(18, 8, 14, 6);
         auto tools = row(commands);
         toggleGroups = button("PanelLeft", "Группы команд", [this] {
-            db["hideGroups"] = !groups->isHidden();
-            groups->setVisible(groups->isHidden());
+            hideGroups = !hideGroups;
+            groups->setVisible(!hideGroups);
         });
         tools->addWidget(toggleGroups);
         tools->addWidget(label("Команды", "heading"));
@@ -1668,13 +1758,32 @@ class Workspace : public QWidget {
         pages->addWidget(area);
         vertical->addWidget(workspace);
         vertical->addWidget(sessions);
+        vertical->setStretchFactor(0, 1);
+        vertical->setStretchFactor(1, 0);
+        connect(vertical, &QSplitter::splitterMoved, this, [this] {
+            if (!loading && mode.isEmpty() && terminals.contains(active))
+                terminals[active]->setProperty("normalHeight", sessions->height());
+        });
         outer->addWidget(right);
         outer->setStretchFactor(1, 1);
         horizontal->setStretchFactor(1, 1);
         outer->setSizes({235, 1085});
         horizontal->setSizes({198, 840});
         outer->restoreState(QByteArray::fromBase64(str(db, "outer").toLatin1()));
-        horizontal->restoreState(QByteArray::fromBase64(str(db, "horizontal").toLatin1()));
+        initialSidebar = horizontal->saveState();
+        // Seed existing projects from the former application-wide preference once.
+        if (db.contains("horizontal") || db.contains("hideGroups")) {
+            auto previous = db.take("horizontal").toString();
+            bool hidden = db.take("hideGroups").toBool();
+            for (int i = 0; i < projects.size(); ++i) {
+                auto project = projects.at(i).toObject();
+                if (!project.contains("qtSidebar"))
+                    project["qtSidebar"] = previous;
+                if (!project.contains("qtHideGroups"))
+                    project["qtHideGroups"] = hidden;
+                projects[i] = project;
+            }
+        }
         left->setVisible(!db["hideSide"].toBool());
         auto appButton = button("", "Настройки приложения", [this] { preferences(); }, "⋯");
         header->addWidget(appButton);
@@ -1708,6 +1817,7 @@ class Workspace : public QWidget {
         auto last = str(db, "active");
         activate(find(projects, last).isEmpty() ? projects.first()["id"].toString() : last);
     }
+    int checkLayout();
     int checkGroups();
     int checkSafety();
     int check() {
@@ -1968,3 +2078,4 @@ using ui::Workspace;
 
 #include "safety-check.h"
 #include "group-check.h"
+#include "layout-check.h"
