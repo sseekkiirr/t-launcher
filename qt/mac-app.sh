@@ -8,9 +8,7 @@ bundle="$stage/t-launcher Qt.app"
 contents="$bundle/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$build/terminal" "$contents/MacOS/t-launcher-qt"
-cp -R "$build/services" "$contents/Resources/services"
-cp "${NODE_PORTABLE:?Set NODE_PORTABLE to an extracted standalone Node distribution}/bin/node" "$contents/MacOS/node"
-cp "$NODE_PORTABLE/LICENSE" "$contents/Resources/LICENSE-node"
+cp "$build/tl-files" "$contents/MacOS/"
 cp qt/LICENSE-lucide "$contents/Resources/"
 cp "${VTERM_SOURCE:-$build/_deps/vterm-src}/LICENSE" "$contents/Resources/LICENSE-libvterm"
 cp packaging/rocket.icns "$contents/Resources/"
@@ -26,7 +24,7 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-macdeployqt "$bundle" -always-overwrite -no-strip
+macdeployqt "$bundle" -executable="$contents/MacOS/tl-files" -always-overwrite -no-strip
 codesign --force --deep --sign - "$bundle"
 codesign --verify --deep --strict "$bundle"
 "$contents/MacOS/t-launcher-qt" --ui-check

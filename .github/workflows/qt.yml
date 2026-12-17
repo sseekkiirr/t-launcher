@@ -29,10 +29,6 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - run: npm ci --ignore-scripts --omit=dev
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -53,9 +49,10 @@ jobs:
             echo "::error::$(grep -i error compile.txt | head -5 | tr '\n' ' ')"
             exit 1
           }
-      - name: Exercise staged file worker with runner-local SFTP
+      - name: Exercise native file worker with runner-local SFTP
         run: |
           python -m pip install asyncssh==2.22.0
+          python qt/test-queue.py build/tl-files
           python qt/test-files.py
       - if: runner.os == 'Linux'
         run: |

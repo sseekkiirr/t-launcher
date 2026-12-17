@@ -95,21 +95,13 @@ class FileBridge : public QObject {
                       QString::fromUtf8(worker.readAllStandardError()).right(600));
         });
         auto bin = QCoreApplication::applicationDirPath();
-        QString node = QStandardPaths::findExecutable("node");
-        QString script = bin + "/services/qt/file-worker.cjs";
-#ifdef Q_OS_MACOS
-        if (QFileInfo::exists(bin + "/../Resources/services/qt/file-worker.cjs")) {
-            node = bin + "/node";
-            script = bin + "/../Resources/services/qt/file-worker.cjs";
-        }
+        QString binary = bin + "/tl-files";
+#ifdef Q_OS_WIN
+        binary += ".exe";
 #endif
-        auto env = QProcessEnvironment::systemEnvironment();
-        env.remove("NODE_OPTIONS");
-        env.remove("NODE_PATH");
-        worker.setProcessEnvironment(env);
-        worker.start(node, {script, dir});
+        worker.start(binary, {dir});
         if (!worker.waitForStarted(5000))
-            throw std::runtime_error("Не удалось запустить Node.js для проводника.");
+            throw std::runtime_error("Не удалось запустить файловую службу.");
     }
     void sync(Arr projects) {
         Arr endpoints;

@@ -1,4 +1,4 @@
-"""Exercise the staged helper over real SFTP inside a GitHub runner."""
+"""Exercise the native helper over real SFTP inside a GitHub runner."""
 import asyncio
 import json
 import os
@@ -16,7 +16,8 @@ class Test:
 
     async def measure(self, root, port):
         client = await asyncio.create_subprocess_exec(
-            'node', 'qt/loopback-worker.cjs', str(root), str(port),
+            'build/tl-files', str(root),
+            env=dict(os.environ, TL_TEST_PORT=str(port), TL_TEST_CONFIG=str(root/'config')),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
         seq = conflicts = 0
 
