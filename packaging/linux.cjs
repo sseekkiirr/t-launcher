@@ -16,6 +16,10 @@ function write(file, text) {
 try {
   fs.chmodSync(stage, 0o755);
   fs.cpSync("node_modules/electron/dist", root, { recursive: true });
+  // dpkg-deb --root-owner-group supplies root ownership at installation.
+  const helper = path.join(root, "chrome-sandbox");
+  if (!fs.lstatSync(helper).isFile()) throw Error("Invalid sandbox helper");
+  fs.chmodSync(helper, 0o4755);
   fs.renameSync(path.join(root, "electron"), path.join(root, "t-launcher"));
   fs.unlinkSync(path.join(root, "resources/default_app.asar"));
   require("./runtime.cjs")(path.join(root, "resources"));

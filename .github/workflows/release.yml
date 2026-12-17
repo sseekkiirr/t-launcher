@@ -71,6 +71,9 @@ jobs:
           npm run linux
           sudo apt-get update -qq
           sudo apt-get install -y xvfb xauth ./release/t-launcher_${VERSION}_amd64.deb
+          helper=/opt/t-launcher/chrome-sandbox
+          test -f "$helper" && test ! -L "$helper" || exit 1
+          test "$(stat -c '%u:%g:%a' "$helper")" = 0:0:4755
           xvfb-run -a node packaging/check-app.cjs
       - name: Build and test the macOS app
         if: matrix.target == 'mac'
