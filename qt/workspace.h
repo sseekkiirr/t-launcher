@@ -1057,8 +1057,8 @@ class Workspace : public QWidget {
         base->addWidget(outer, 1);
         service = new FileBridge(this, dir);
         auto transfers = new TransferBar(service);
-        transfers->refresh = [this] {
-            if (auto e = explorers.value(active))
+        transfers->refresh = [this](QString projectId) {
+            if (auto e = explorers.value(projectId))
                 e->refresh();
         };
         base->addWidget(transfers);

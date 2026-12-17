@@ -188,7 +188,7 @@ class TransferBar : public QWidget {
     }
 
   public:
-    std::function<void()> refresh;
+    std::function<void(QString)> refresh;
     explicit TransferBar(FileBridge *bridge) : service(bridge) {
         auto box = new QVBoxLayout(this);
         box->setContentsMargins(10, 3, 10, 3);
@@ -263,7 +263,7 @@ class TransferBar : public QWidget {
                 samples.remove(key);
             if (phase == "complete" || phase == "cancelled" || phase == "failed") {
                 if (refresh)
-                    refresh();
+                    refresh(str(entry, "projectId"));
                 QTimer::singleShot(phase == "failed" ? 12000 : 5000, this, [this, key] { clear(key); });
             }
             bool restored = false;

@@ -112,6 +112,7 @@ module.exports = function fileService({
     });
     let snapshot = {
       job,
+      projectId: p.id,
       directory: record.directory,
       children: record.children,
       ...record.progress,
@@ -333,6 +334,7 @@ module.exports = function fileService({
                 }
               : {}),
           }));
+        abort.signal.throwIfAborted();
         const { response, checkboxChecked } = answer;
         if (response === 2 || cancelled) return control.cancel();
         choices.set(key, answer);

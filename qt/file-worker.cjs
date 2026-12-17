@@ -23,6 +23,7 @@ const service = require("../file-service.cjs")({
   error: (title, detail) => emit("error", { title, detail }),
   askConflict: (options) =>
     new Promise((resolve) => {
+      if (closing) return resolve({ response: 0 });
       const key = ++serial;
       questions.set(key, resolve);
       emit("conflict", { ...options, key });
