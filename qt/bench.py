@@ -10,8 +10,7 @@ class Bench:
         self.stage = "server: " + str(proc.command)
         assert proc.command == 'probe' and proc.get_terminal_type()
         proc.stdout.write('READY-SSH\n')
-        if self.kind == 'Qt':
-            assert (await proc.stdin.readline()).strip() == 'pwd'
+        assert (await proc.stdin.readline()).strip() == 'pwd'
         proc.stdout.write('/test-workspace\n')
         self.stage = "connected"
         self.ready.set()

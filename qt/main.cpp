@@ -76,6 +76,9 @@ public:
         connect(&ssh, &QProcess::finished, this, [this](int code) {
             display("\n[SSH exit " + QByteArray::number(code) + "]");
         });
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("TERM", "xterm");
+        ssh.setProcessEnvironment(env);
         ssh.start("ssh", QStringList{"-tt","-o","BatchMode=yes"} + args);
     }
     ~Terminal() override {
