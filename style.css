@@ -1248,7 +1248,7 @@ aside .caption button {
 .commandLine pre {
   line-height: 1.5;
   tab-size: 4;
-  max-height: calc(3lh + 12px);
+  max-height: calc(1lh + 12px);
 }
 article.expandedCard {
   grid-column: 1 / -1;
@@ -1286,4 +1286,32 @@ article.expandedCard {
   height: 7px;
   background: var(--app-accent);
   border-radius: 50%;
+}
+article:not(.expandedCard) {
+  align-self: stretch;
+}
+article:not(.expandedCard) p {
+  flex: none;
+  height: 1lh;
+  margin-top: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(to right, black calc(100% - 46px), transparent);
+}
+article:not(.expandedCard) .commandLine {
+  margin-top: 0;
+}
+article:not(.expandedCard) .commandLine pre {
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(to right, black calc(100% - 46px), transparent);
+}
+article.expandedCard .commandLine pre {
+  overflow: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+article[data-tinted] .run {
+  color: var(--card-color);
+  background: color-mix(in srgb, var(--card-color) 14%, transparent);
 }

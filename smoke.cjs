@@ -18,6 +18,7 @@ if (!uiOnly) {
 }
 app.on("browser-window-created", (_, win) => {
   const wc = win.webContents;
+  wc.setBackgroundThrottling(false);
   const send = wc.send.bind(wc);
   wc.send = (event, data, ...args) => {
     if (event === "transfer-progress" && data.phase === "interrupted")
@@ -126,6 +127,8 @@ app.on("browser-window-created", (_, win) => {
  await chooseGroup('Demo group')
  click('.palette [title="Зелёный"]')
  await tick()
+ click('.commandPalette [title="Розовый"]')
+ await tick()
  const script=['# пример','  echo "<b>$HOME</b>" && git status --short','echo '+ 'x'.repeat(250),'pwd'].join(String.fromCharCode(10))
  const checkCode=el=>{
    if(el.textContent!==script||el.querySelector('b'))throw Error('Shell text changed')
@@ -149,6 +152,8 @@ app.on("browser-window-created", (_, win) => {
  result.push(document.querySelectorAll('main:not([hidden]) article').length)
  const longCard=document.querySelector('main:not([hidden]) article[data-group="Demo group"]')
  if(!longCard||longCard.querySelector('pre').textContent.split(String.fromCharCode(10)).length!==4)throw Error('Multiline card lost')
+ if(getComputedStyle(longCard.querySelector('.badge')).color!=='rgb(255, 153, 189)')throw Error('Card tint lost')
+ if(getComputedStyle(longCard.querySelector('pre')).overflow!=='hidden')throw Error('Compact command should clip')
  if(checkCode(longCard.querySelector('pre'))!==palette)throw Error('Card colors')
  longCard.querySelector('[title="Редактировать"]').click()
  await tick()

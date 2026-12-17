@@ -16,6 +16,7 @@ module.exports = function runtime(res) {
     "update-windows.ps1",
     "preload.cjs",
     "queue.cjs",
+    "file-service.cjs",
     "storage.cjs",
     "ssh-errors.cjs",
     "ssh.cjs",

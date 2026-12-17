@@ -489,7 +489,7 @@ function GroupField({ items, form, edit }) {
           />
         </label>
       )}
-      {name && (
+      {name && (form.project || form.addingGroup) && (
         <div className="row palette">
           Цвет группы
           <GroupColors
@@ -1133,16 +1133,29 @@ function Workspace({
         >
           {(c, drop) => {
             const Icon = icons[c.icon];
+            const tint =
+              c.color ||
+              available.find((g) => groupKey(g) === groupKey(c))?.groupColor ||
+              c.groupColor;
             const large = expandedCard === c.id;
             return (
               <article
                 key={c.id}
                 className={large ? "expandedCard" : ""}
                 data-group={c.group || ""}
+                style={tint ? { "--card-color": tint } : undefined}
+                data-tinted={tint ? "true" : undefined}
                 {...drop}
               >
                 <div className="row">
-                  <b className={"badge " + c.icon}>
+                  <b
+                    className={"badge " + c.icon}
+                    style={
+                      tint
+                        ? { color: tint, background: tint + "22" }
+                        : undefined
+                    }
+                  >
                     <Icon />
                   </b>
                   <strong>{c.name}</strong>
@@ -1165,7 +1178,7 @@ function Workspace({
                     <Pencil />
                   </button>
                 </div>
-                {c.desc && <p>{c.desc}</p>}
+                {(!large || c.desc) && <p>{c.desc}</p>}
                 <div className="row commandLine">
                   <pre>
                     <CommandCode text={c.code} />
@@ -1974,6 +1987,19 @@ function App({ initial }) {
               ) : (
                 <>
                   <label>Описание{field("desc")}</label>
+                  <div className="row palette commandPalette">
+                    Цвет команды
+                    <GroupColors
+                      value={form.color}
+                      onChange={(color) => edit({ ...form, color })}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => edit({ ...form, color: undefined })}
+                    >
+                      Авто
+                    </button>
+                  </div>
                   <label>
                     Команда
                     <CommandEditor
