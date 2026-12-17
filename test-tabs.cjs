@@ -38,14 +38,12 @@ app.on("browser-window-created", (_, win) => {
           await tick()
         }
         if(${restart}){
-          if(names()!=='Логи|Терминал 2|Сборка')throw Error('Restore: '+names())
-          checkActive(2)
-          const firstProject=document.querySelector('aside button.on')
-          document.querySelector('aside [title="Demo"]').click()
-          await tick()
+          const demo=document.querySelector('aside [title="Demo"]')
+          if(!demo?.matches('.on'))throw Error('Last project not restored')
           if(tabs().length!==2||!tabs()[1].matches('.on'))throw Error('Second project selection lost')
-          firstProject.click()
+          document.querySelector('aside [title="Мой Mac"]').click()
           await tick()
+          if(names()!=='Логи|Терминал 2|Сборка')throw Error('Restore: '+names())
           checkActive(2)
           await move(0,2,true)
           checkActive(1)
@@ -105,7 +103,7 @@ app.on("browser-window-created", (_, win) => {
       })()`);
       console.log(
         restart
-          ? "Tab restoration and reset passed"
+          ? "Last project, active tabs and reset passed"
           : "Tab rename and close passed",
       );
       win.close();

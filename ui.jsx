@@ -1339,10 +1339,19 @@ function ProjectButton({ p, drop, selected, activate }) {
 function App({ initial }) {
   const projectSidebar = useSidebar();
   const [db, set] = use(initial),
-    [id, select] = use(initial.projects[0].id),
+    [id, select] = use(() => {
+      const last = localStorage.getItem("activeProjectId");
+      return (
+        initial.projects.find((project) => project.id === last)?.id ??
+        initial.projects[0].id
+      );
+    }),
     [opened, open] = use([id]),
     [form, edit] = use(null);
   const [draft, newGroup] = use(null);
+  React.useLayoutEffect(() => {
+    localStorage.setItem("activeProjectId", id);
+  }, [id]);
   const { projects, cards } = db;
   const catalog = React.useMemo(
     () => ({
