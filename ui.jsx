@@ -426,6 +426,75 @@ function GroupField({ items, form, edit }) {
     </>
   );
 }
+const tabNamesKey = (id) => "terminalTabs:" + id;
+function restoreTabs(project) {
+  let saved = [];
+  try {
+    const data = JSON.parse(localStorage.getItem(tabNamesKey(project.id)));
+    if (Array.isArray(data))
+      saved = data.filter(
+        (row) => typeof row?.name === "string" && row.name.trim(),
+      );
+  } catch {}
+  const paths = {};
+  const ids = saved.map((row) => {
+    const id = uid();
+    if (project.host && row.local === true)
+      paths[id] = { local: true, folder: "~" };
+    return id;
+  });
+  return {
+    ids: ids.length ? ids : [uid()],
+    paths,
+    names: saved.map((row) => row.name),
+  };
+}
+
+function RenameTab({ name, fallback, save, close }) {
+  const dialog = useRef(null);
+  React.useLayoutEffect(() => {
+    const node = dialog.current;
+    node.showModal();
+    node.querySelector("input").select();
+    return () => node.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="renameTab"
+      aria-label="Переименовать вкладку"
+      onCancel={close}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          save(e.currentTarget.elements.tabName.value.trim());
+        }}
+      >
+        <h2>Переименовать вкладку</h2>
+        <label>
+          Название вкладки
+          <input
+            name="tabName"
+            defaultValue={name || fallback}
+            placeholder={fallback}
+            maxLength={80}
+            autoComplete="off"
+          />
+        </label>
+        <small>Оставьте поле пустым, чтобы вернуть стандартное название.</small>
+        <div className="row">
+          <span className="grow" />
+          <button type="button" onClick={close}>
+            Отмена
+          </button>
+          <button className="primary">Сохранить</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
 function Workspace({
   p,
   cards,
@@ -438,7 +507,10 @@ function Workspace({
 }) {
   const commandSidebar = useSidebar(p.id);
   const [initialLayout] = use(() => readLayout(p));
-  const paths = useRef({});
+  const [restored] = use(() => restoreTabs(p));
+  const paths = useRef(restored.paths);
+  const [names, setNames] = use(restored.names);
+  const [editingTab, rename] = use(null);
   const [states, updateStates] = use({});
   function setStatus(id, phase) {
     updateStates((prev) => ({ ...prev, [id]: phase }));
@@ -469,7 +541,7 @@ function Workspace({
       prev.map((pane, j) => (j === i ? { ...pane, ...change } : pane)),
     );
   }
-  const [tabs, setTabs] = use(() => [uid()]),
+  const [tabs, setTabs] = use(restored.ids),
     [tab, select] = use(tabs[0]),
     [mode, panes] = use(
       initialLayout.mode === 2
@@ -562,9 +634,31 @@ function Workspace({
     setTabs([...tabs, id]);
     select(id);
   }
+  function standardName(i) {
+    return (
+      (paths.current[tabs[i]]?.local ? "Mac" : p.host ? "SSH" : "Терминал") +
+      " " +
+      (i + 1)
+    );
+  }
+  function saveNames(nextTabs, nextNames) {
+    const saved = nextTabs.flatMap((id, i) =>
+      nextNames[i]
+        ? [{ name: nextNames[i], local: !!paths.current[id]?.local }]
+        : [],
+    );
+    if (saved.length)
+      localStorage.setItem(tabNamesKey(p.id), JSON.stringify(saved));
+    else localStorage.removeItem(tabNamesKey(p.id));
+    setNames(nextNames);
+  }
   function closeTab(id) {
     const rest = tabs.filter((key) => key !== id);
     if (!rest.length) rest.push(uid());
+    saveNames(
+      rest,
+      tabs.flatMap((key, i) => (key === id ? [] : [names[i]])),
+    );
     setTabs(rest);
     if (tab === id) select(rest[Math.min(tabs.indexOf(id), rest.length - 1)]);
     delete paths.current[id];
@@ -574,8 +668,11 @@ function Workspace({
     return (tabIndex + step + tabs.length) % tabs.length;
   }
   function tabTitle(index) {
-    if (index === tabIndex) return;
-    const tips = [];
+    const tips = [
+      names[index],
+      "Двойной щелчок или ПКМ — переименовать",
+    ].filter(Boolean);
+    if (index === tabIndex) return tips.join("\n");
     if (index === offsetIndex(-1))
       tips.push(shortcutTitle("previousTab", "Предыдущая вкладка"));
     if (index === offsetIndex(1))
@@ -957,18 +1054,18 @@ function Workspace({
                 key={id}
                 className={tab === id ? "on" : ""}
                 title={tabTitle(i)}
+                onDoubleClick={() => rename(i)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  rename(i);
+                }}
                 onClick={() => {
                   revealTerminal();
                   select(id);
                 }}
               >
                 <Shell />
-                {paths.current[id]?.local
-                  ? "Mac"
-                  : p.host
-                    ? "SSH"
-                    : "Терминал"}{" "}
-                {i + 1}
+                <span className="tabLabel">{names[i] || standardName(i)}</span>
                 <span
                   className="closeTab"
                   title={
@@ -1045,6 +1142,19 @@ function Workspace({
           ),
         )}
       </footer>
+      {editingTab !== null && (
+        <RenameTab
+          name={names[editingTab]}
+          fallback={standardName(editingTab)}
+          close={() => rename(null)}
+          save={(value) => {
+            const next = [...names];
+            next[editingTab] = value;
+            saveNames(tabs, next);
+            rename(null);
+          }}
+        />
+      )}
     </main>
   );
 }
@@ -1279,7 +1389,10 @@ function App({ initial }) {
       { id: item.id, value: password },
       clear ? item.id : null,
     );
-    if (project && remove) clearCommandSidebar(item.id);
+    if (project && remove) {
+      clearCommandSidebar(item.id);
+      localStorage.removeItem(tabNamesKey(item.id));
+    }
     if (project && (remove || changed)) {
       const layout = readLayout(item);
       delete layout.panels;

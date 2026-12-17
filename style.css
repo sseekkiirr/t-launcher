@@ -1078,3 +1078,21 @@ aside .caption button {
   border-radius: 8px;
   font: 13px/1.4 Menlo, monospace;
 }
+.tabLabel {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tabs button {
+  flex-shrink: 0;
+}
+.renameTab {
+  padding: 0;
+  border: none;
+  border-radius: 14px;
+  color: inherit;
+  background: #20232b;
+}
+.renameTab::backdrop {
+  background: #06070bad;
+}
