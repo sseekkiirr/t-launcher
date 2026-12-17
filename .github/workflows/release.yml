@@ -9,6 +9,10 @@ on:
       - 'ssh.cjs'
       - 'storage.cjs'
       - 'main.cjs'
+      - 'updates.cjs'
+      - 'update-windows.ps1'
+      - 'test-updates.cjs'
+      - 'About.jsx'
     tags: ['v*']
 
 permissions:
@@ -47,6 +51,8 @@ jobs:
         run: |
           npm ci
           node node_modules/electron/install.js
+      - name: Test release selection, checksums and rollback
+        run: node --test test-updates.cjs
       - uses: actions/setup-python@v6
         if: matrix.target != 'mac'
         with:
@@ -79,6 +85,9 @@ jobs:
       - name: Test Windows ZIP and PowerShell
         if: matrix.target == 'windows'
         run: ./packaging/check-windows.ps1
+      - name: Stage update from packaged ZIP in a temporary directory
+        if: matrix.target != 'linux'
+        run: node packaging/check-update.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
@@ -113,6 +122,8 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "t-launcher $GITHUB_REF_NAME" \
             --notes 'Менеджер команд для локальных и SSH-проектов с терминалом, двухпанельным проводником и очередью передач.
+
+          В разделе «О программе» можно проверить и установить обновление. На macOS настройки доступны в меню t-launcher. С версий до 0.1.2 обновитесь вручную.
 
           **macOS · Apple Silicon** — распакуйте ZIP и перенесите t-launcher.app в «Программы». Сборка с локальной подписью, без нотариального заверения Apple.
 

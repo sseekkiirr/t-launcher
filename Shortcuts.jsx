@@ -1,3 +1,4 @@
+import About from "./About.jsx";
 import {
   SyntaxThemePicker,
   savedSyntaxTheme,
@@ -135,6 +136,18 @@ export function ShortcutProvider({ children, projects, current, activate }) {
     set(next);
   }, [projects, bindings]);
   const [open, show] = useState(false);
+  const [about, showAbout] = useState(null);
+  useLayoutEffect(
+    () =>
+      window.bridge.onMenu((section) => {
+        if (document.querySelector(".back")) return;
+        if (section === "settings") {
+          showAbout(null);
+          show(true);
+        } else showAbout({ check: section === "check" });
+      }),
+    [],
+  );
   return (
     <Context.Provider
       value={{ bindings, projectActions, settings: () => show(true) }}
@@ -142,6 +155,7 @@ export function ShortcutProvider({ children, projects, current, activate }) {
       {children}
       {open && (
         <ShortcutSettings
+          about={() => showAbout({})}
           labels={labels}
           initial={bindings}
           close={() => show(false)}
@@ -152,6 +166,7 @@ export function ShortcutProvider({ children, projects, current, activate }) {
           }}
         />
       )}
+      <About request={about} close={() => showAbout(null)} />
     </Context.Provider>
   );
 }
@@ -188,7 +203,7 @@ export function useWorkspaceShortcuts(active, actions) {
   return settings;
 }
 
-function ShortcutSettings({ labels, initial, close, save }) {
+function ShortcutSettings({ about, labels, initial, close, save }) {
   const dialog = useRef(null);
   const [syntaxTheme, setSyntaxTheme] = useState(savedSyntaxTheme);
   const [color, setColor] = useState(savedAccent);
@@ -290,6 +305,15 @@ function ShortcutSettings({ labels, initial, close, save }) {
       <div className="row">
         <h2>Настройки приложения</h2>
         <span className="grow" />
+        <button
+          className="aboutLink"
+          onClick={() => {
+            stop();
+            about();
+          }}
+        >
+          О программе
+        </button>
         <button title="Закрыть" onClick={close}>
           <X />
         </button>

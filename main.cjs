@@ -1,6 +1,7 @@
 const {
   app,
   BrowserWindow,
+  Menu,
   ipcMain,
   safeStorage,
   dialog,
@@ -588,6 +589,7 @@ async function transfer(
   }
 }
 const api = {
+  ...require("./updates.cjs").updater(require("electron"), () => win),
   queueState: () => queue.state(),
   configureQueue: (...args) => queue.configure(...args),
   listTransfers: () => [...queue.jobs.values()].map((c) => c.snapshot()),
@@ -823,6 +825,32 @@ app.whenReady().then(() => {
   });
   // Reserve Cmd+W for the configurable tab shortcut, not the native Close Window menu item.
   if (process.platform === "darwin") {
+    const show = (section) => () => win.webContents.send("app-menu", section);
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        {
+          label: app.name,
+          submenu: [
+            { label: "О программе t-launcher", click: show("about") },
+            { label: "Проверить обновления…", click: show("check") },
+            { type: "separator" },
+            { label: "Настройки…", click: show("settings") },
+            { type: "separator" },
+            { role: "services" },
+            { type: "separator" },
+            { role: "hide" },
+            { role: "hideOthers" },
+            { role: "unhide" },
+            { type: "separator" },
+            { role: "quit" },
+          ],
+        },
+        { role: "fileMenu" },
+        { role: "editMenu" },
+        { role: "viewMenu" },
+        { role: "windowMenu" },
+      ]),
+    );
     win.webContents.on("before-input-event", (_, input) => {
       win.webContents.setIgnoreMenuShortcuts(
         input.type === "keyDown" && input.meta && input.code === "KeyW",

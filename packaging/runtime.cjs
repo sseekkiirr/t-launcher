@@ -12,6 +12,8 @@ module.exports = function runtime(res) {
   );
   for (const file of [
     "main.cjs",
+    "updates.cjs",
+    "update-windows.ps1",
     "preload.cjs",
     "queue.cjs",
     "storage.cjs",

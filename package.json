@@ -1,6 +1,6 @@
 {
   "name": "t-launcher",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
@@ -9,6 +9,7 @@
     "test:auto-ssh": "npm run build && node run-smoke.cjs --auto-ssh",
     "test:tabs": "npm run build && node run-smoke.cjs --tabs",
     "test:syntax": "npm run build && node run-smoke.cjs --syntax",
+    "test:updates": "node --test test-updates.cjs && npm run build && node run-smoke.cjs --about",
     "test:ui": "npm run build && node run-smoke.cjs --ui",
     "test": "npm run build && node test-storage.cjs && node run-smoke.cjs",
     "windows": "npm run build && node packaging/windows.cjs",
