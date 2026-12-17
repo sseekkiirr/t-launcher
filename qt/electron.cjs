@@ -13,3 +13,6 @@ const ssh = require("../ssh.cjs");
 ssh.sshArgs = () => JSON.parse(process.env.TL_ARGS);
 ssh.sshSession = () => "probe";
 require("../main.cjs");
+app.on("browser-window-created", (_, win) => {
+  win.webContents.on("console-message", (_, msg) => console.log(msg.message));
+});

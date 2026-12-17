@@ -7,11 +7,13 @@ loopback = 'runner@127.0.0.1'
 
 class Bench:
     async def session(self, proc):
+        self.stage = "server: " + str(proc.command)
         assert proc.command == 'probe' and proc.get_terminal_type()
         proc.stdout.write('READY-SSH\n')
         if self.kind == 'Qt':
             assert (await proc.stdin.readline()).strip() == 'pwd'
         proc.stdout.write('/test-workspace\n')
+        self.stage = "connected"
         self.ready.set()
         await self.write.wait()
         proc.stdout.write(''.join(f'\033[32mrow {i} · OK\033[0m\n' for i in range(1000)))
@@ -30,7 +32,9 @@ class Bench:
             cmd = ['build/terminal', *args, 'probe'] if kind == 'Qt' else [electron,'qt/electron.cjs']
             env = dict(os.environ, TL_PROBE='1', TL_PROFILE=str(profile), TL_ARGS=json.dumps(args))
             start = time.monotonic()
-            child = psutil.Popen(cmd, env=env)
+            self.stage = "spawn"
+            log = open(profile/'log', 'wb')
+            child = psutil.Popen(cmd, env=env, stdout=log, stderr=log)
             try:
                 await asyncio.wait_for(self.ready.wait(), 25)
                 startup = time.monotonic()-start
@@ -51,7 +55,13 @@ class Bench:
                 after, cpu = sample()
                 assert child.poll() is None and child.children(recursive=True)
                 results.setdefault(kind, []).append([startup,idle,after,cpu-before])
+            except Exception as error:
+                log.close()
+                tail = (profile/'log').read_text(errors='replace')[-900:].replace('\n',' ')
+                print(f'::error::{kind} {i} {self.stage} exit={child.poll()} {error!r} {tail}', flush=True)
+                raise
             finally:
+                log.close()
                 tree = child.children(recursive=True) if child.is_running() else []
                 for p in [child,*tree]:
                     try: p.kill()

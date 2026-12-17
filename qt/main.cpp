@@ -66,7 +66,9 @@ public:
         resize(960,600);
         ssh.setProcessChannelMode(QProcess::MergedChannels);
         connect(&ssh, &QProcess::readyReadStandardOutput, this, [this] {
-            display(ssh.readAllStandardOutput());
+            auto data = ssh.readAllStandardOutput();
+            if (qEnvironmentVariableIsSet("TL_PROBE")) qInfo() << data.left(120);
+            display(data);
         });
         connect(&ssh, &QProcess::errorOccurred, this, [this] {
             display(ssh.errorString().toUtf8());
