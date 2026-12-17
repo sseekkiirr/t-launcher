@@ -10,26 +10,19 @@ import asyncssh
 
 async def run(root):
     host_key = asyncssh.generate_private_key('ssh-ed25519')
-    client_key = asyncssh.generate_private_key('ssh-ed25519')
-    client_public = client_key.convert_to_public()
     keyfile = root / 'identity'
-    keyfile.write_bytes(client_key.export_private_key('openssh'))
+    # Let the same OpenSSH installation as the client create its native key ACL.
+    subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(keyfile)],
+                   check=True)
+    client_public = asyncssh.read_public_key(str(keyfile) + '.pub')
     if os.name == 'nt':
-        # Windows OpenSSH checks the ACL rather than POSIX mode bits.
-        subprocess.run(['powershell.exe', '-NoProfile', '-Command', """
-            $ErrorActionPreference = 'Stop'
-            $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
-            $acl = [Security.AccessControl.FileSecurity]::new()
-            $acl.SetOwner($owner)
-            $acl.SetAccessRuleProtection($true, $false)
-            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-                $owner, 'FullControl', 'Allow'))
-            Set-Acl -LiteralPath $env:FIXTURE_KEY -AclObject $acl
-            $actual = Get-Acl -LiteralPath $env:FIXTURE_KEY
-            if ($actual.Access.Count -ne 1) { throw 'Unexpected test key permissions' }
-        """], env={**os.environ, 'FIXTURE_KEY': str(keyfile)}, check=True)
-    else:
-        keyfile.chmod(0o600)
+        sid = subprocess.check_output(
+            ['powershell.exe', '-NoProfile', '-Command',
+             '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
+            text=True).strip()
+        subprocess.run(['icacls', str(keyfile), '/inheritance:r',
+                        '/grant:r', f'*{sid}:(F)'], check=True)
+        subprocess.run(['icacls', str(keyfile), '/remove', '*S-1-3-4'], check=True)
     jail = root / 'sftp'
     jail.mkdir()
 
@@ -75,5 +68,9 @@ async def run(root):
 if __name__ == '__main__':
     if os.getenv('GITHUB_ACTIONS') != 'true':
         raise SystemExit('Only for GitHub Actions runners')
-    with tempfile.TemporaryDirectory(prefix='launcher-') as tmp:
-        asyncio.run(run(Path(tmp)))
+    try:
+        with tempfile.TemporaryDirectory(dir=os.environ['GITHUB_WORKSPACE'], prefix='launcher-') as tmp:
+            asyncio.run(run(Path(tmp)))
+    except Exception as error:
+        print('::error title=Loopback fixture::' + str(error).replace('\n', ' ')[:500])
+        raise
