@@ -447,6 +447,7 @@ function restoreTabs(project) {
     };
   });
   return {
+    selected: rows[saved.findIndex((row) => row.active === true)]?.id,
     rows: rows.length ? rows : [{ id: uid(), name: "", number: 1 }],
     paths,
   };
@@ -545,7 +546,7 @@ function Workspace({
       prev.map((pane, j) => (j === i ? { ...pane, ...change } : pane)),
     );
   }
-  const [tab, select] = use(tabs[0]),
+  const [tab, select] = use(restored.selected ?? tabs[0]),
     [mode, panes] = use(
       initialLayout.mode === 2
         ? 2
@@ -644,8 +645,9 @@ function Workspace({
       rows[i].number
     );
   }
-  function saveTabs(next) {
-    const saved = next.map(({ id, name, number }) => ({
+  React.useLayoutEffect(() => {
+    const saved = rows.map(({ id, name, number }) => ({
+      active: id === tab,
       name,
       number,
       local: !!paths.current[id]?.local,
@@ -658,19 +660,18 @@ function Workspace({
     )
       localStorage.removeItem(tabNamesKey(p.id));
     else localStorage.setItem(tabNamesKey(p.id), JSON.stringify(saved));
-    setRows(next);
-  }
+  }, [p.id, rows, tab]);
   function appendTab(id) {
     const used = new Set(rows.map((row) => row.number));
     let number = 1;
     while (used.has(number)) number++;
-    saveTabs([...rows, { id, number, name: "" }]);
+    setRows([...rows, { id, number, name: "" }]);
   }
   function closeTab(id) {
     const rest = rows.filter((row) => row.id !== id);
     if (!rest.length) rest.push({ id: uid(), name: "", number: 1 });
     if (rest.length === 1) rest[0] = { ...rest[0], number: 1 };
-    saveTabs(rest);
+    setRows(rest);
     if (tab === id)
       select(rest[Math.min(tabs.indexOf(id), rest.length - 1)].id);
     delete paths.current[id];
@@ -708,7 +709,7 @@ function Workspace({
     const reordered = [...rows];
     const [item] = reordered.splice(from, 1);
     reordered.splice(to, 0, item);
-    saveTabs(reordered);
+    setRows(reordered);
   }
   const tabIndex = tabs.indexOf(tab);
   function offsetIndex(step) {
@@ -1219,7 +1220,7 @@ function Workspace({
           fallback={standardName(editingTab)}
           close={() => rename(null)}
           save={(value) => {
-            saveTabs(
+            setRows(
               rows.map((row, i) =>
                 i === editingTab ? { ...row, name: value } : row,
               ),

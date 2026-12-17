@@ -8,9 +8,13 @@ app.on("browser-window-created", (_, win) => {
     try {
       await win.webContents.executeJavaScript(`(async()=>{
         const tick=()=>new Promise(r=>setTimeout(r,80))
-        const tabs=()=>document.querySelectorAll('.tabs button:has(.closeTab)')
+        const tabs=()=>document.querySelectorAll('main:not([hidden]) .tabs button:has(.closeTab)')
         const names=()=>[...tabs()].map(t=>t.querySelector('.tabLabel').textContent).join('|')
         for(let i=0;i<50&&!tabs().length;i++)await tick()
+        const checkActive=(i)=>{
+          const saved=JSON.parse(localStorage.getItem('terminalTabs:mac'))
+          if(!tabs()[i].matches('.on')||saved.filter(row=>row.active).length!==1||!saved[i].active)throw Error('Wrong active tab '+i)
+        }
         async function move(from,to,after){
           const source=tabs()[from], target=tabs()[to]
           if(!source.draggable)throw Error('Not draggable')
@@ -35,10 +39,23 @@ app.on("browser-window-created", (_, win) => {
         }
         if(${restart}){
           if(names()!=='Логи|Терминал 2|Сборка')throw Error('Restore: '+names())
+          checkActive(2)
+          const firstProject=document.querySelector('aside button.on')
+          document.querySelector('aside [title="Demo"]').click()
+          await tick()
+          if(tabs().length!==2||!tabs()[1].matches('.on'))throw Error('Second project selection lost')
+          firstProject.click()
+          await tick()
+          checkActive(2)
           await move(0,2,true)
+          checkActive(1)
+          tabs()[0].click()
+          await tick()
+          checkActive(0)
           if(names()!=='Терминал 2|Сборка|Логи')throw Error('Move right: '+names())
           tabs()[0].querySelector('.closeTab').click()
           await tick()
+          checkActive(0)
           tabs()[0].querySelector('.closeTab').click()
           await tick()
           if(names()!=='Логи')throw Error('Close: '+names())
@@ -62,7 +79,28 @@ app.on("browser-window-created", (_, win) => {
           if(names()!=='Логи|Терминал 2|Сборка'||!active.classList.contains('on')||document.querySelectorAll('.xterm')[2]!==session)throw Error('Move right: '+names())
           await move(2,0,false)
           if(names()!=='Сборка|Логи|Терминал 2')throw Error('Move left: '+names())
+          tabs()[0].click()
+          await tick()
+          checkActive(0)
           await move(0,2,true)
+          checkActive(2)
+          tabs()[1].click()
+          await tick()
+          checkActive(1)
+          tabs()[2].click()
+          await tick()
+          checkActive(2)
+          document.querySelector('aside [title="Создать проект"]').click()
+          await tick()
+          const input=document.querySelector('form input')
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Demo')
+          input.dispatchEvent(new Event('input',{bubbles:true}))
+          await tick()
+          document.querySelector('form .primary').click()
+          await tick()
+          document.querySelector('main:not([hidden]) [aria-label="Новая вкладка"]').click()
+          await tick()
+          if(tabs().length!==2||!tabs()[1].matches('.on'))throw Error('Second project setup failed')
         }
       })()`);
       console.log(
