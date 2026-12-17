@@ -769,16 +769,35 @@ function Workspace({
       setStatus(tab, "closed");
       return;
     }
+    startSSH(tab, paths.current[tab]?.folder);
+  }
+  function startSSH(target, folder) {
     const next = uid();
     revealTerminal();
-    paths.current[next] = {
-      local: false,
-      folder: paths.current[tab]?.folder ?? p.folder ?? "~",
-    };
-    setRows(rows.map((row) => (row.id === tab ? { ...row, id: next } : row)));
+    paths.current[next] = { local: false, folder: folder ?? p.folder ?? "~" };
+    if (target) {
+      delete paths.current[target];
+      setRows(
+        rows.map((row) => (row.id === target ? { ...row, id: next } : row)),
+      );
+    } else appendTab(next);
     select(next);
     setStatus(next, "connecting");
   }
+
+  // Only entering the project or enabling the option starts a connection.
+  // Changes to tabs or connection status must never trigger retries.
+  useEffect(() => {
+    if (!active || !p.host || p.autoConnect !== true) return;
+    if (
+      tabs.some(
+        (id) => states[id] === "connected" || states[id] === "connecting",
+      )
+    )
+      return;
+    const target = remote ? tab : tabs.find((id) => !paths.current[id]?.local);
+    startSSH(target);
+  }, [active, p.autoConnect, p.host]);
   const connectButton = (
     <button
       className={busy ? "on sshAction" : "primary sshAction"}
@@ -1431,7 +1450,7 @@ function App({ initial }) {
     if (!remove && !item.name?.trim()) return alert("Введите название");
     const key = project ? "projects" : "cards";
     if (project && !remote)
-      Object.assign(item, { host: "", key: "", port: "" });
+      Object.assign(item, { host: "", key: "", port: "", autoConnect: false });
     const previous = project && projects.find((x) => x.id === item.id);
     const changed =
       previous &&
@@ -1698,6 +1717,23 @@ function App({ initial }) {
                       )}
                     </div>
                   </label>
+                  {remote && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        name="autoConnect"
+                        checked={form.autoConnect === true}
+                        onChange={(e) =>
+                          edit({ ...form, autoConnect: e.target.checked })
+                        }
+                      />{" "}
+                      Подключаться по SSH при открытии проекта
+                      <small>
+                        В том числе при запуске приложения. При включении
+                        подключение начнётся после сохранения.
+                      </small>
+                    </label>
+                  )}
                   <TerminalThemePicker
                     value={form.terminalTheme}
                     onChange={(terminalTheme) =>
