@@ -8,7 +8,7 @@ def run(*args):
     print(text)
     if result.returncode:
         errors = [s for s in text.splitlines() if 'error' in s.lower()]
-        print('::error::' + ' '.join(errors or text.splitlines()[-6:])[:1200])
+        print('::error::' + ' '.join((errors + text.splitlines()[:6]) if errors else text.splitlines()[-10:])[:1200])
         sys.exit(1)
 
 if sys.platform == 'win32':

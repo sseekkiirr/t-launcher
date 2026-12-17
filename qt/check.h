@@ -3,11 +3,13 @@ static int check(Terminal &term, QApplication &app) {
     QTemporaryDir tmp;
     if(!tmp.isValid()) return 1;
     QElapsedTimer clock;
-    auto wait=[&](QString needle,bool present=true){
+    auto wait=[&](QString needle,bool present=true,int bottomRows=0){
         clock.restart();
         do {
             app.processEvents();
-            if(term.text().contains(needle,Qt::CaseInsensitive)==present) return;
+            auto text=term.text();
+            if(bottomRows) text=text.section('\n',term.rows-bottomRows);
+            if(text.contains(needle,Qt::CaseInsensitive)==present) return;
             QThread::msleep(20);
         } while(clock.elapsed()<12000);
         qCritical().noquote()<<"::error::Expected"<<needle<<present<<term.text().simplified().left(650)<<term.text().simplified().right(250);
@@ -57,7 +59,7 @@ static int check(Terminal &term, QApplication &app) {
         type("QtNano");
         wait("QtNano");
         term.grid(92,26);
-        wait("Write Out");
+        wait("Write Out",true,2);
         key(Qt::Key_O,{},true);
         wait("File Name");
         key(Qt::Key_Return);
@@ -67,7 +69,7 @@ static int check(Terminal &term, QApplication &app) {
         line("htop; stty size");
         wait("F10");
         term.grid(110,30);
-        wait("Quit");
+        wait("Quit",true,1);
         type("q");
         wait("F10",false);
         wait("30 110");

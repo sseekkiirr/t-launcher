@@ -5,7 +5,20 @@ on:
 permissions:
   contents: read
 jobs:
+  tools:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Prepare offline WSL test filesystem
+        run: |
+          docker run --name tools alpine:3.21 apk add --no-cache vim nano htop ncurses-terminfo-base
+          docker export -o rootfs.tar tools
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wsl-tools
+          path: rootfs.tar
+          retention-days: 1
   terminal:
+    needs: tools
     strategy:
       fail-fast: false
       matrix:
@@ -19,6 +32,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: wsl-tools
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
       - uses: jurplel/install-qt-action@v4
