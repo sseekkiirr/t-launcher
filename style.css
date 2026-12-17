@@ -270,7 +270,7 @@ article .badge {
 .commandLine {
   margin-top: auto;
   padding: 4px;
-  background: #13151b;
+  background: var(--sh-bg, #13151b);
   border-radius: 8px;
   gap: 3px;
 }
@@ -1102,7 +1102,7 @@ aside .caption button {
   display: block;
   position: relative;
   margin-top: 6px;
-  background: #121419;
+  background: var(--sh-bg, #121419);
   border: 1px solid #343742;
   border-radius: 8px;
   overflow: hidden;
@@ -1131,7 +1131,7 @@ aside .caption button {
   pointer-events: none;
   user-select: none;
   overflow: hidden;
-  color: #d7dbeb;
+  color: var(--sh-text, #d7dbeb);
 }
 .commandEditor textarea {
   position: relative;
@@ -1140,7 +1140,7 @@ aside .caption button {
   outline: none;
   background: transparent;
   color: transparent;
-  caret-color: var(--app-accent);
+  caret-color: var(--sh-text, var(--app-accent));
 }
 .commandEditor textarea::selection {
   color: #fff;
@@ -1149,36 +1149,99 @@ aside .caption button {
 .commandEditor textarea::placeholder {
   color: #949bad;
 }
+:root[data-syntax-theme="ocean"] {
+  --sh-bg: #0e2032;
+  --sh-text: #d5eafa;
+  --sh-command: #55dfce;
+  --sh-option: #9bbcff;
+  --sh-string: #ffe08c;
+  --sh-operator: #ff99b6;
+  --sh-variable: #84d9ff;
+  --sh-number: #ffa48b;
+  --sh-comment: #92aec7;
+}
+:root[data-syntax-theme="forest"] {
+  --sh-bg: #12241e;
+  --sh-text: #daebe0;
+  --sh-command: #a6de80;
+  --sh-option: #f2c585;
+  --sh-string: #81d8bc;
+  --sh-operator: #ffab90;
+  --sh-variable: #98ccff;
+  --sh-number: #e0b3f7;
+  --sh-comment: #95b4a2;
+}
+:root[data-syntax-theme="ember"] {
+  --sh-bg: #291d1b;
+  --sh-text: #f3e2d7;
+  --sh-command: #ffa675;
+  --sh-option: #f5db82;
+  --sh-string: #ffc6b7;
+  --sh-operator: #8edbd7;
+  --sh-variable: #eeb3fa;
+  --sh-number: #a4cef9;
+  --sh-comment: #b9a39a;
+}
+:root[data-syntax-theme="paper"] {
+  --sh-bg: #faf7ef;
+  --sh-text: #272e39;
+  --sh-command: #1858a0;
+  --sh-option: #915400;
+  --sh-string: #226534;
+  --sh-operator: #982d60;
+  --sh-variable: #703daa;
+  --sh-number: #a03922;
+  --sh-comment: #62696d;
+}
+
+.syntaxExample,
+.commandLine pre {
+  background: var(--sh-bg, #13151b);
+  color: var(--sh-text, #d7dbeb);
+}
+.syntaxExample {
+  margin: 10px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+:root[data-syntax-theme="paper"] .commandLine button,
+:root[data-syntax-theme="paper"] .commandEditor textarea::placeholder {
+  color: #505967;
+}
+:root[data-syntax-theme="paper"] .commandLine button:hover {
+  background: #e3dfd4;
+}
 .sh-function,
 .sh-function-name,
 .sh-builtin {
-  color: #86caff;
+  color: var(--sh-command, #86caff);
 }
 .sh-parameter {
-  color: #7edcd2;
+  color: var(--sh-option, #7edcd2);
 }
 .sh-string {
-  color: #b4df9b;
+  color: var(--sh-string, #b4df9b);
 }
 .sh-keyword,
 .sh-operator,
 .sh-boolean {
-  color: #ff9eb5;
+  color: var(--sh-operator, #ff9eb5);
 }
 .sh-variable,
 .sh-environment,
 .sh-assign-left,
 .sh-for-or-select {
-  color: #ffd18c;
+  color: var(--sh-variable, #ffd18c);
 }
 .sh-number,
 .sh-file-descriptor,
 .sh-entity {
-  color: #ffab83;
+  color: var(--sh-number, #ffab83);
 }
 .sh-comment,
 .sh-shebang {
-  color: #989fb4;
+  color: var(--sh-comment, #989fb4);
 }
 .commandLine pre {
   line-height: 1.5;

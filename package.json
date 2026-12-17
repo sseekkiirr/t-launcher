@@ -8,6 +8,7 @@
     "dev": "npm run build && npm start",
     "test:auto-ssh": "npm run build && node run-smoke.cjs --auto-ssh",
     "test:tabs": "npm run build && node run-smoke.cjs --tabs",
+    "test:syntax": "npm run build && node run-smoke.cjs --syntax",
     "test:ui": "npm run build && node run-smoke.cjs --ui",
     "test": "npm run build && node test-storage.cjs && node run-smoke.cjs",
     "mac": "npm run build && node packaging/mac.cjs"

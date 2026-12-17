@@ -1,4 +1,9 @@
 import {
+  SyntaxThemePicker,
+  savedSyntaxTheme,
+  previewSyntaxTheme,
+} from "./CommandCode.jsx";
+import {
   palette,
   defaultAccent,
   previewAccent,
@@ -185,6 +190,7 @@ export function useWorkspaceShortcuts(active, actions) {
 
 function ShortcutSettings({ labels, initial, close, save }) {
   const dialog = useRef(null);
+  const [syntaxTheme, setSyntaxTheme] = useState(savedSyntaxTheme);
   const [color, setColor] = useState(savedAccent);
   function choose(value) {
     stop();
@@ -200,6 +206,7 @@ function ShortcutSettings({ labels, initial, close, save }) {
     return () => {
       node.close();
       previewAccent(savedAccent());
+      previewSyntaxTheme(savedSyntaxTheme());
     };
   }, []);
   function stop() {
@@ -319,6 +326,14 @@ function ShortcutSettings({ labels, initial, close, save }) {
         {displayAccent(color) !== color && (
           <p>Для читаемости оттенок осветлён до {displayAccent(color)}.</p>
         )}
+        <SyntaxThemePicker
+          value={syntaxTheme}
+          onChange={(name) => {
+            stop();
+            setSyntaxTheme(name);
+            previewSyntaxTheme(name);
+          }}
+        />
         <h3 className="row">
           <Keyboard />
           Горячие клавиши
@@ -381,6 +396,7 @@ function ShortcutSettings({ labels, initial, close, save }) {
           disabled={!!record}
           onClick={() => {
             localStorage.setItem("appAccent", color);
+            localStorage.setItem("commandSyntaxTheme", syntaxTheme);
             save(draft);
           }}
         >

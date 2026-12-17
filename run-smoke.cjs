@@ -8,20 +8,25 @@ async function run() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "t-launcher-"));
   try {
     const uiOnly = process.argv.includes("--ui");
-    const scripts = process.argv.includes("--auto-ssh")
-      ? ["test-auto-ssh.cjs", "test-auto-ssh.cjs"]
-      : process.argv.includes("--tabs")
-        ? ["test-tabs.cjs", "test-tabs.cjs"]
-        : uiOnly
-          ? ["smoke.cjs"]
-          : ["smoke.cjs", "restart-test.cjs"];
+    const scripts = process.argv.includes("--syntax")
+      ? ["test-syntax.cjs", "test-syntax.cjs"]
+      : process.argv.includes("--auto-ssh")
+        ? ["test-auto-ssh.cjs", "test-auto-ssh.cjs"]
+        : process.argv.includes("--tabs")
+          ? ["test-tabs.cjs", "test-tabs.cjs"]
+          : uiOnly
+            ? ["smoke.cjs"]
+            : ["smoke.cjs", "restart-test.cjs"];
     for (const [index, script] of scripts.entries()) {
       const child = spawn(
         electron,
         [
           path.join(__dirname, script),
           ...(uiOnly ? ["--ui"] : []),
-          ...(index && script === "test-auto-ssh.cjs" ? ["--restart"] : []),
+          ...(index &&
+          (script === "test-auto-ssh.cjs" || script === "test-syntax.cjs")
+            ? ["--restart"]
+            : []),
           ...(index && script === "test-tabs.cjs" ? ["--restore-tabs"] : []),
         ],
         {

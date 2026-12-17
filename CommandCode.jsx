@@ -69,3 +69,51 @@ export function CommandEditor({ value, onChange }) {
     </span>
   );
 }
+
+const themes = {
+  default: "Стандартная",
+  ocean: "Океан",
+  forest: "Хвойный лес",
+  ember: "Угли",
+  paper: "Бумага · светлая",
+};
+
+export function savedSyntaxTheme() {
+  const name = localStorage.getItem("commandSyntaxTheme");
+  return Object.hasOwn(themes, name) ? name : "default";
+}
+
+export function previewSyntaxTheme(name) {
+  document.documentElement.dataset.syntaxTheme = name;
+}
+previewSyntaxTheme(savedSyntaxTheme());
+
+const example = [
+  "# Последние изменения в проекте",
+  'cd "$HOME/projects" && git status --short',
+  "git log --oneline | head -n 5",
+].join("\n");
+
+export function SyntaxThemePicker({ value, onChange }) {
+  return (
+    <>
+      <h3>
+        <label htmlFor="syntaxTheme">Тема подсветки команд</label>
+      </h3>
+      <select
+        id="syntaxTheme"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {Object.entries(themes).map(([id, name]) => (
+          <option key={id} value={id}>
+            {name}
+          </option>
+        ))}
+      </select>
+      <pre className="syntaxExample" aria-label="Пример подсветки команд">
+        <CommandCode text={example} />
+      </pre>
+    </>
+  );
+}
