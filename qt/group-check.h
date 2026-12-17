@@ -83,6 +83,46 @@ inline int ui::Workspace::checkGroups() {
             groups->currentItem()->data(0, Qt::UserRole).toString() != groupId(group)))
             return 65;
     }
+    // Deliberately insert a parent project after its nested child in storage.
+    auto nestedId = active;
+    auto rootId = str(projects.first().toObject(), "id");
+    projects.append(Obj{{"id", "parent"}, {"name", "Parent"}, {"folder", "~"},
+                        {"group", "Renamed"}, {"groupId", "a"}});
+    db["fold-a"] = true;
+    refresh();
+    auto order = orderedProjects();
+    if (order.size() != 3 || order.at(0)["id"] != rootId || order.at(1)["id"] != "parent" ||
+        order.at(2)["name"] != "Renamed › Nested › Created")
+        return 66;
+    filters->button(1)->click();
+    search->setText("Created");
+    auto chosenGroup = selected;
+    auto opened = str(cards.first().toObject(), "id");
+    expanded = opened;
+    invoke("nextProject");
+    if (active != rootId || !search->text().isEmpty() || filters->checkedId() != 0)
+        return 67;
+    filters->button(2)->click();
+    search->setText("Separate");
+    invoke("nextProject");
+    if (active != "parent")
+        return 68;
+    invoke("nextProject");
+    auto shown = scroll->widget()->findChild<QFrame *>("card");
+    if (active != nestedId || search->text() != "Created" || filters->checkedId() != 1 ||
+        selected != chosenGroup || expanded != opened || !shown || !shown->property("large").toBool())
+        return 69;
+    invoke("previousProject");
+    invoke("previousProject");
+    if (active != rootId || search->text() != "Separate" || filters->checkedId() != 2)
+        return 70;
+    invoke("previousProject");
+    if (active != nestedId)
+        return 71;
+    search->clear();
+    expanded.clear();
+    projects.removeLast();
+    refresh();
     filters->button(2)->click();
     if (!selected.isEmpty() || !groups->isHidden())
         return 55;
@@ -128,5 +168,72 @@ inline int ui::Workspace::checkGroups() {
     for (QString kind : {"projects", "cards"})
         if (reopened.definitions(kind) != definitions(kind))
             return 64;
+    auto hasColor = [](QTextBlock block, QString token, int role) {
+        int index = block.text().indexOf(token);
+        for (const auto &span : block.layout()->formats())
+            if (index >= span.start && index < span.start + span.length)
+                return span.format.foreground().color() == QColor(ink[role]);
+        return false;
+    };
+    QPlainTextEdit editor;
+    editor.setPlainText(R"bash(#!/bin/bash
+for arg in "$@"; do
+  OUT="$(git log --format="%s" | head -n 2)" # current
+  echo "start
+$HOME \$literal # text" '${literal}'
+  cat <<'END'
+$HOME # literal
+END
+  printf '%s' "${OUT:-$(pwd)}"
+done)bash");
+    auto doc = editor.document();
+    ShellHighlight highlight(doc);
+    auto line = [&](int n) { return doc->findBlockByNumber(n); };
+    if (!hasColor(line(0), "#!", 8) || !hasColor(line(1), "for", 5) ||
+        !hasColor(line(1), "arg", 6) || !hasColor(line(1), "$@", 6) ||
+        !hasColor(line(2), "OUT", 6) || !hasColor(line(2), "git", 2) ||
+        !hasColor(line(2), "--format", 3) || !hasColor(line(2), "head", 2) ||
+        !hasColor(line(2), "2", 7) || !hasColor(line(2), "# current", 8))
+        return 72;
+    if (!hasColor(line(4), "$HOME", 6) || !hasColor(line(4), "$literal", 4) ||
+        !hasColor(line(4), "# text", 4) || !hasColor(line(4), "${literal}", 4) ||
+        !hasColor(line(6), "$HOME", 4) || !hasColor(line(8), "pwd", 2) ||
+        !hasColor(line(9), "done", 5))
+        return 73;
+    editor.setPlainText("echo \"open\n# tail");
+    highlight.rehighlight();
+    if (!hasColor(line(1), "# tail", 4))
+        return 74;
+    QTextCursor editLine(line(0));
+    editLine.movePosition(QTextCursor::EndOfBlock);
+    editLine.insertText("\"");
+    if (!hasColor(line(1), "# tail", 8))
+        return 75;
+    QString compact = "# note\ngit status --short";
+    QTextDocument preview(QString(compact).replace('\n', ' '));
+    ShellHighlight mini(&preview, compact);
+    if (!hasColor(preview.firstBlock(), "git", 2) || !hasColor(preview.firstBlock(), "--short", 3))
+        return 76;
+    auto savedInk = ink;
+    for (auto theme : palettes("syntax")) {
+        ink = colors("syntax", theme.toObject()["id"].toString(), "colors");
+        mini.rehighlight();
+        if (!hasColor(preview.firstBlock(), "# note", 8) ||
+            !hasColor(preview.firstBlock(), "git", 2) ||
+            !hasColor(preview.firstBlock(), "--short", 3))
+            return 77;
+    }
+    ink = savedInk;
+    editor.setPlainText("echo test");
+    highlight.rehighlight();
+    QTextCursor tail(doc);
+    tail.movePosition(QTextCursor::End);
+    tail.insertText("\n" + QString(32768, 'x'));
+    if (!hasColor(line(0), "echo", 1))
+        return 78;
+    tail.setPosition(9, QTextCursor::KeepAnchor);
+    tail.removeSelectedText();
+    if (!hasColor(line(0), "echo", 2))
+        return 79;
     return warning ? 60 : 0;
 }

@@ -40,6 +40,20 @@ class Workspace : public QWidget {
                 t->setTabToolTip(i, tip("Предыдущая вкладка", "previousTab") + "\n" +
                                         tip("Следующая вкладка", "nextTab"));
     }
+    Arr orderedProjects() const {
+        Arr result;
+        // The iterator includes descendants of collapsed groups.
+        for (QTreeWidgetItemIterator it(side); *it; ++it) {
+            auto uid = (*it)->data(0, Qt::UserRole + 1).toString();
+            if (uid.isEmpty())
+                continue;
+            QStringList path;
+            for (auto node = *it; node; node = node->parent())
+                path.prepend(node->text(0));
+            result.append(Obj{{"id", uid}, {"name", path.join(" › ")}});
+        }
+        return result;
+    }
     void invoke(QString key) {
         auto t = terminals.value(active);
         if (!t)
@@ -49,10 +63,11 @@ class Workspace : public QWidget {
         else if (key.startsWith("project:"))
             activate(key.mid(8));
         else if (key == "previousProject" || key == "nextProject") {
-            int n = projects.size();
+            const auto order = orderedProjects();
+            int n = order.size();
             for (int i = 0; i < n; ++i)
-                if (projects.at(i)["id"] == active) {
-                    activate(projects.at((i + n + (key == "nextProject" ? 1 : -1)) % n)["id"]
+                if (order.at(i)["id"] == active) {
+                    activate(order.at((i + n + (key == "nextProject" ? 1 : -1)) % n)["id"]
                                  .toString());
                     break;
                 }
@@ -133,7 +148,7 @@ class Workspace : public QWidget {
         if (QApplication::activeModalWidget())
             return;
         Preferences dialog(
-            this, db, projects, [this](QString a, QString t) { apply(a, t); },
+            this, db, orderedProjects(), [this](QString a, QString t) { apply(a, t); },
             [this](QWidget *w) { about(w); });
         if (dialog.exec()) {
             db["accent"] = dialog.color;
@@ -173,6 +188,11 @@ class Workspace : public QWidget {
         explorer->begin();
     }
     QString file, active, selected, expanded;
+    struct CommandView {
+        QString query, group, card;
+        int filter = 0;
+    };
+    QHash<QString, CommandView> commandViews;
     Obj db;
     Arr projects, cards;
     QTreeWidget *side = new QTreeWidget, *groups = new QTreeWidget;
@@ -601,6 +621,8 @@ class Workspace : public QWidget {
         if (find(projects, key).isEmpty())
             return;
         bool entering = key != active || !terminals.contains(key);
+        if (terminals.contains(active))
+            commandViews[active] = {search->text(), selected, expanded, filters->checkedId()};
         remember();
         loading = true;
         active = key;
@@ -612,10 +634,13 @@ class Workspace : public QWidget {
         if (!t)
             t = makeTabs();
         sessions->setCurrentWidget(t);
-        selected = p["rememberLayout"].toBool() ? str(p, "qtGroup") : "";
-        expanded.clear();
-        filters->button(0)->setChecked(true);
-        search->clear();
+        auto view = commandViews.value(key);
+        if (!commandViews.contains(key) && p["rememberLayout"].toBool())
+            view.group = str(p, "qtGroup");
+        selected = view.group;
+        expanded = view.card;
+        filters->button(view.filter)->setChecked(true);
+        search->setText(view.query);
         loading = false;
         service->sync(projects);
         showFiles(
@@ -1012,6 +1037,7 @@ class Workspace : public QWidget {
                         item.remove(k);
                 }
                 if (reset) {
+                    commandViews.remove(uid);
                     exploring.remove(uid);
                     if (auto e = explorers.take(uid)) {
                         pages->removeWidget(e);
@@ -1120,9 +1146,12 @@ class Workspace : public QWidget {
             }
         }
         if (project) {
+            QHash<QTreeWidgetItem *, int> positions;
             for (auto v : projects) {
                 auto p = v.toObject();
-                auto item = new QTreeWidgetItem(nodes.value(groupId(p), root), {str(p, "name")});
+                auto parent = nodes.value(groupId(p), root);
+                auto item = new QTreeWidgetItem({str(p, "name")});
+                parent->insertChild(positions[parent]++, item);
                 item->setData(0, Qt::UserRole + 1, str(p, "id"));
                 item->setToolTip(0, tip(str(p, "name"), "project:" + str(p, "id")));
                 item->setIcon(0, icon(str(p, "host").isEmpty() ? "Monitor" : "Server"));

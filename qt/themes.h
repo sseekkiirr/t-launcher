@@ -1,5 +1,5 @@
 #pragma once
-#include <QtWidgets>
+#include "shell-highlight.h"
 #include <cmath>
 namespace ui {
 inline QJsonArray palettes(QString key) {
@@ -40,7 +40,6 @@ inline QStringList colors(QString key, QString id, QString field) {
         v.prepend('#');
     return list;
 }
-inline QStringList ink;
 inline QComboBox *themeBox(QString section, QString selected) {
     auto box = new QComboBox;
     for (auto v : palettes(section)) {
@@ -50,43 +49,6 @@ inline QComboBox *themeBox(QString section, QString selected) {
     box->setCurrentIndex(qMax(0, box->findData(selected)));
     return box;
 }
-class ShellHighlight : public QSyntaxHighlighter {
-    void highlightBlock(const QString &text) override {
-        setFormat(0, text.size(), QColor(ink[1]));
-        if (document()->characterCount() > 32769)
-            return;
-        static const QRegularExpression tokens(
-            R"re((?<!\S)#[^\n]*|"(?:\\.|[^"\\])*"|'[^']*'|\$(?:\{[^}]*\}|[\w@#?*!$]+)|(?<!\S)--?[\w][\w.-]*|\b\d+(?:\.\d+)?\b|[|&;><()=]+|\b(?:cd|git|sudo|echo|export|source|ls|pwd|docker|ssh|npm|if|fi|then|else|elif|for|in|do|done|while|case|esac|return|function|local|true|false|printf|head|tail|cat|grep|find|mkdir|rm|mv|cp|chmod|curl|systemctl|env|sh|bash|set|unset|exit)\b|(?:^|(?<=[;&|]))\s*[\w./-]+)re");
-        auto matches = tokens.globalMatch(text);
-        while (matches.hasNext()) {
-            auto m = matches.next();
-            auto t = m.captured().trimmed();
-            if (t.isEmpty())
-                continue;
-            auto c = t.front();
-            int i = c == '#'                          ? 8
-                    : c.isDigit()                     ? 7
-                    : c == '$'                        ? 6
-                    : QString("|&;><()=").contains(c) ? 5
-                    : c == '"' || c == '\''           ? 4
-                    : c == '-'                        ? 3
-                                                      : 2;
-            setFormat(m.capturedStart(), m.capturedLength(), QColor(ink[i]));
-            if (c == '"') {
-                static const QRegularExpression vars(R"(\$(?:\{[^}]*\}|\w+))");
-                auto parts = vars.globalMatch(t);
-                while (parts.hasNext()) {
-                    auto part = parts.next();
-                    setFormat(m.capturedStart() + part.capturedStart(), part.capturedLength(),
-                              QColor(ink[6]));
-                }
-            }
-        }
-    }
-
-  public:
-    explicit ShellHighlight(QTextDocument *d) : QSyntaxHighlighter(d) { rehighlight(); }
-};
 inline QString sheet(QString base) {
     auto blend = [](QColor a, QColor b, int percent) {
         auto mix = [&](int x, int y) { return x + (y - x) * percent / 100; };

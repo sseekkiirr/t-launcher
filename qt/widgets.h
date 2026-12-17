@@ -141,8 +141,19 @@ class Preview : public QWidget {
         QTextOption option;
         option.setWrapMode(expanded ? QTextOption::WrapAtWordBoundaryOrAnywhere : QTextOption::NoWrap);
         doc.setDefaultTextOption(option);
-        doc.setPlainText(expanded ? source : source.left(2048).simplified());
-        new ShellHighlight(&doc);
+        // Flatten line breaks only for display. Keep offsets for per-line highlighting.
+        auto compact = expanded ? QString() : source.left(2048).trimmed();
+        compact.replace("\r\n", "\n").replace('\r', '\n');
+        doc.setPlainText(expanded ? source : QString(compact).replace('\n', ' '));
+        if (expanded || source.size() <= 32768)
+            new ShellHighlight(&doc, compact);
+        else {
+            QTextCursor cursor(&doc);
+            cursor.select(QTextCursor::Document);
+            QTextCharFormat plain;
+            plain.setForeground(QColor(ink[1]));
+            cursor.setCharFormat(plain);
+        }
         layoutText();
     }
 };
