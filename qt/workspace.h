@@ -154,10 +154,6 @@ class Workspace : public QWidget {
         if (!out.open(QFile::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit())
             QMessageBox::warning(this, "t-launcher", "Не удалось сохранить настройки в " + file);
     }
-    ~Workspace() override {
-        if (service)
-            service->shutdown();
-    }
     void closeEvent(QCloseEvent *) override {
         remember();
         save();
@@ -1019,6 +1015,10 @@ class Workspace : public QWidget {
     }
 
   public:
+    ~Workspace() override {
+        if (service)
+            service->shutdown();
+    }
     Workspace(QString dir, bool test) : file(dir + "/projects.json") {
         setObjectName("window");
         setWindowTitle("t-launcher");

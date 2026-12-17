@@ -45,6 +45,7 @@ qt_add_resources(terminal app_icon PREFIX "/" BASE "../packaging" FILES "../pack
 if(WIN32)
   enable_language(RC)
   target_sources(terminal PRIVATE app.rc)
+  target_include_directories(terminal PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 elseif(UNIX AND NOT APPLE)
   install(PROGRAMS "$<TARGET_FILE:terminal>" DESTINATION bin RENAME t-launcher-qt)
   install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/services" DESTINATION bin)
