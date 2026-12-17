@@ -293,12 +293,18 @@ public:
 };
 
 #include "workspace.h"
+#include "migration-check.h"
 #ifdef TL_CHECK
 #include "check.h"
 #endif
 int main(int argc,char **argv) {
     QApplication app(argc,argv);
     auto args=app.arguments().mid(1);
+    if(args.value(0)=="--migration-check") {
+        try { return ui::migrationCheck(); }
+        catch(const QString &e) { qWarning() << e; return 9; }
+        catch(const std::exception &e) { qWarning() << e.what(); return 10; }
+    }
     bool safety=args.value(0)=="--safety-check";
     bool groups=args.value(0)=="--group-check";
     bool layout=args.value(0)=="--layout-check";

@@ -1,6 +1,8 @@
 """Produce and smoke-test the native package on its target runner."""
 from pathlib import Path
 import hashlib
+import json
+import plistlib
 import os
 import re
 import shutil
@@ -8,13 +10,13 @@ import subprocess
 import sys
 import tempfile
 
-build = Path('build').resolve()
+build = Path(os.environ.get('TL_BUILD_DIR', 'build')).resolve()
 version = sys.argv[1]
 if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
     raise SystemExit('Expected X.Y.Z')
 if 'TL_CHECK:BOOL=OFF' not in (build/'CMakeCache.txt').read_text():
     raise SystemExit('Refusing to package a test executable')
-output = Path('packages').resolve()
+output = Path(os.environ.get('TL_PACKAGES_DIR', 'packages')).resolve()
 output.mkdir(exist_ok=True)
 name = 't-launcher-qt'
 
@@ -24,8 +26,10 @@ def run(*args, **kwargs):
 
 
 def licenses(folder):
+    for dep in ('leveldb', 'snappy'):
+        shutil.copy2(build/f'LICENSE-{dep}', folder)
     shutil.copy2('qt/LICENSE-lucide', folder)
-    shutil.copy2(build/'_deps/vterm-src/LICENSE', folder/'LICENSE-libvterm')
+    shutil.copy2(Path(os.environ.get('VTERM_SOURCE', build/'_deps/vterm-src'))/'LICENSE', folder/'LICENSE-libvterm')
 
 
 def windows(folder):
@@ -37,17 +41,31 @@ def windows(folder):
     licenses(folder)
 
 
-def test_zip(archive, root, mac):
+def test_zip(archive, root, mac, bridge=None):
     # Use the production installer, including the restart path, inside a temporary folder.
-    work = root/'update smoke'
+    work = root/('legacy update smoke' if bridge else 'update smoke')
     work.mkdir()
     stage = work/'stage'
     stage.mkdir()
     current = work/('t-launcher Qt.app' if mac else name)
     shutil.copyfile(archive, stage/'update.zip')
     binary = 'Contents/MacOS/t-launcher-qt' if mac else 't-launcher-qt.exe'
-    (current/binary).parent.mkdir(parents=True, exist_ok=True)
-    (current/binary).write_text('previous')
+    if bridge:
+        current = work/('t-launcher.app' if mac else 't-launcher')
+        if mac:
+            run('ditto', '-x', '-k', bridge, work)
+            run('codesign', '--verify', '--deep', '--strict', current)
+            assert plistlib.loads((current/'Contents/Info.plist').read_bytes())['CFBundleIdentifier'] == 'local.t-launcher.desktop'
+        else:
+            shutil.unpack_archive(bridge, work)
+            binary = 't-launcher.exe'
+        manifest = current/('Contents/Resources' if mac else 'resources')/'app/package.json'
+        assert json.loads(manifest.read_text()) == {'name': 't-launcher', 'version': version}
+        legacy = 'Contents/MacOS/t-launcher' if mac else 't-launcher.exe'
+        run(current/legacy, '--migration-check')
+    else:
+        (current/binary).parent.mkdir(parents=True, exist_ok=True)
+        (current/binary).write_text('previous')
     env = dict(os.environ, TL_MODE='check', TL_PID='2147483646',
                TL_STAGE=str(stage), TL_CURRENT=str(current), TL_VERSION=version)
     if not mac:
@@ -64,7 +82,10 @@ def test_zip(archive, root, mac):
             run(ps, '-NoProfile', '-NonInteractive', '-Command',
                 Path('qt/windows-update.ps1').read_text(), env=env)
     previous, = work.glob('*.backup-*')
-    assert (previous/binary).read_text() == 'previous'
+    if bridge:
+        assert (previous/legacy).is_file()
+    else:
+        assert (previous/binary).read_text() == 'previous'
     assert (current/binary).stat().st_size > 1000
 
 
@@ -127,9 +148,45 @@ Description: Native Qt terminal, command manager and SFTP client
     run('xvfb-run', '-a', target/name, '--ui-check', env=env)
 
 
+def compatibility(root, archive):
+    # Electron 0.1.2+ validates these exact paths and manifest before the swap.
+    mac = sys.platform == 'darwin'
+    if sys.platform.startswith('linux'):
+        dest = output/f't-launcher_{version}_amd64.deb'
+        control = root/'deb/DEBIAN/control'
+        with control.open('a') as file:
+            file.write('Conflicts: t-launcher\nReplaces: t-launcher\n')
+        run('dpkg-deb', '--root-owner-group', '--build', root/'deb', dest)
+        assert subprocess.check_output(['dpkg-deb', '-f', dest, 'Package'], text=True).strip() == name
+        return dest
+    dest = output/archive.name.replace('t-launcher-qt-', 't-launcher-')
+    folder = root/('t-launcher.app' if mac else 't-launcher')
+    if mac:
+        run('ditto', '-x', '-k', archive, root)
+        (root/'t-launcher Qt.app').rename(folder)
+        info = folder/'Contents/Info.plist'
+        plist = plistlib.loads(info.read_bytes())
+        plist.update(CFBundleIdentifier='local.t-launcher.desktop', CFBundleExecutable='t-launcher')
+        info.write_bytes(plistlib.dumps(plist))
+        (folder/'Contents/MacOS/t-launcher-qt').rename(folder/'Contents/MacOS/t-launcher')
+    else:
+        shutil.copytree(root/name, folder)
+        (folder/'t-launcher-qt.exe').rename(folder/'t-launcher.exe')
+    manifest = folder/('Contents/Resources' if mac else 'resources')/'app/package.json'
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(json.dumps({'name': 't-launcher', 'version': version}), encoding='ascii')
+    if mac:
+        run('codesign', '--force', '--deep', '--sign', '-', folder)
+        run('ditto', '-c', '-k', '--keepParent', folder, dest)
+    else:
+        shutil.make_archive(str(dest.with_suffix('')), 'zip', root, folder.name)
+    test_zip(archive, root, mac, dest)
+    return dest
+
+
 def main(root):
     if sys.platform == 'darwin':
-        bundle = Path(subprocess.check_output(['qt/mac-app.sh', build], text=True).strip().splitlines()[-1])
+        bundle = Path(subprocess.check_output(['qt/mac-app.sh', build], text=True, env=dict(os.environ, TL_STAGE_ROOT=str(root))).strip().splitlines()[-1])
         archive = output/f'{name}-{version}-macos-arm64.zip'
         run('ditto', '-c', '-k', '--keepParent', bundle, archive)
         test_zip(archive, root, True)
@@ -143,9 +200,12 @@ def main(root):
     else:
         archive = output/f'{name}-{version}-linux-x64.deb'
         linux(root, archive)
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    print(digest, archive.name)
-    Path(str(archive)+'.sha256').write_text(f'{digest}  {archive.name}\n', encoding='ascii')
+    for asset in (archive, compatibility(root, archive)):
+        if not 0 < asset.stat().st_size <= 512 * 1024 * 1024:
+            raise RuntimeError('Invalid update size')
+        digest = hashlib.sha256(asset.read_bytes()).hexdigest()
+        print(digest, asset.name)
+        Path(str(asset)+'.sha256').write_text(f'{digest}  {asset.name}\n', encoding='ascii')
 
 
 if __name__ == '__main__':

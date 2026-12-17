@@ -7,7 +7,8 @@ stage=$3
 version=$4
 next="$stage/t-launcher Qt.app"
 exe=Contents/MacOS/t-launcher-qt
-test -f "$current/$exe" && test ! -L "$current" || exit 1
+test ! -L "$current" || exit 1
+test -f "$current/$exe" || test -f "$current/Contents/MacOS/t-launcher" || exit 1
 if [ "$action" = prepare ]; then
     /usr/bin/ditto -x -k "$stage/update.zip" "$stage"
     test -d "$next" && test ! -L "$next"

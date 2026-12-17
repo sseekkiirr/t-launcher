@@ -5,13 +5,15 @@ build="${1:-build}"
 version=$(sed -n 's/^TL_RELEASE:STRING=//p' "$build/CMakeCache.txt")
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 grep -q '^TL_CHECK:BOOL=OFF$' "$build/CMakeCache.txt"
-mkdir -p release
-stage="$(mktemp -d "$PWD/release/qt-package-XXXXXX")"
+root="${TL_STAGE_ROOT:-$PWD/release}"
+mkdir -p "$root"
+stage="$(mktemp -d "$root/qt-package-XXXXXX")"
 bundle="$stage/t-launcher Qt.app"
 contents="$bundle/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$build/terminal" "$contents/MacOS/t-launcher-qt"
 cp "$build/tl-files" "$contents/MacOS/"
+cp "$build"/LICENSE-{leveldb,snappy} "$contents/Resources/"
 cp qt/LICENSE-lucide "$contents/Resources/"
 cp "${VTERM_SOURCE:-$build/_deps/vterm-src}/LICENSE" "$contents/Resources/LICENSE-libvterm"
 cp packaging/rocket.icns "$contents/Resources/"

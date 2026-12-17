@@ -1,5 +1,8 @@
 #pragma once
 #include "storage.h"
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 namespace files {
 inline QString uuid() {
   return QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -43,6 +46,43 @@ struct Copy {
   std::function<void(J)> report;
   std::function<void()> commit;
   QSet<QString> included;
+  QString checkpoint(const QString &rel, const Info &info) const {
+    auto hash = [&](const QString &stamp) {
+      return QString::fromLatin1(QCryptographicHash::hash(
+          json({rel, stamp}), QCryptographicHash::Sha256).toHex());
+    };
+    auto key = hash(info.stamp);
+#ifdef Q_OS_WIN
+    // QFileInfo doesn't expose the file index or sub-millisecond times used
+    // by Electron's fs.lstat. Only accept a matching original checkpoint.
+    if (!src.remote && !offsets.isEmpty() && !offsets.contains(key)) {
+      auto path = QDir::toNativeSeparators(join(source, rel)).toStdWString();
+      HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+          OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+      if (file == INVALID_HANDLE_VALUE)
+        return key;
+      FILE_BASIC_INFO basic{};
+      BY_HANDLE_FILE_INFORMATION details{};
+      bool ok = GetFileInformationByHandleEx(file, FileBasicInfo, &basic, sizeof(basic)) &&
+                GetFileInformationByHandle(file, &details);
+      CloseHandle(file);
+      if (ok && !(basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        auto ms = [](LARGE_INTEGER time) {
+          auto ticks = time.QuadPart - 116444736000000000LL;
+          return double(ticks / 10000000) * 1000 + double(ticks % 10000000) / 10000;
+        };
+        auto inode = (quint64(details.nFileIndexHigh) << 32) | details.nFileIndexLow;
+        int mode = (basic.FileAttributes & FILE_ATTRIBUTE_READONLY) ? 0100444 : 0100666;
+        auto legacy = hash(describe(info.size, ms(basic.LastWriteTime), mode,
+                                    ms(basic.ChangeTime), double(inode)).stamp);
+        if (offsets.contains(legacy))
+          return legacy;
+      }
+    }
+#endif
+    return key;
+  }
   void run(const Tree &tree, A children) {
     QString target = join(folder, name);
     QList<Item> plan, dirs;
@@ -79,10 +119,7 @@ struct Copy {
       auto old = fresh.contains(parent(rel)) ? Info{} : dst.stat(dest);
       if (old && !ask(dest, "файл", old))
         continue;
-      auto key = QString::fromLatin1(
-          QCryptographicHash::hash(json({rel, info.stamp}),
-                                   QCryptographicHash::Sha256)
-              .toHex());
+      auto key = checkpoint(rel, info);
       plan.append(Item{dest, old, rel, key, join(cache, key), info});
       included.insert(rel);
     }

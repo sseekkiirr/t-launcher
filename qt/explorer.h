@@ -219,7 +219,8 @@ class Explorer : public QWidget {
         for (int i = 0; i < 2; i++)
             build(i, i < panels.size() ? panels.at(i).toObject() : Obj{});
         box->addWidget(split, 1);
-        split->setSizes({500, 500});
+        int first = qBound(1, qRound(1000 * saved["ratio"].toDouble(0.5)), 999);
+        split->setSizes({first, 1000 - first});
         split->restoreState(QByteArray::fromBase64(str(saved, "split").toLatin1()));
         panes[1].container->setVisible(two->isChecked());
     }

@@ -20,6 +20,31 @@ if(MSVC)
 endif()
 enable_language(C)
 include(FetchContent)
+foreach(dep SNAPPY LEVELDB)
+  set(${dep}_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(${dep}_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
+  set(${dep}_INSTALL OFF CACHE BOOL "" FORCE)
+endforeach()
+FetchContent_Declare(snappy
+  URL https://codeload.github.com/google/snappy/tar.gz/refs/tags/1.2.1
+  URL_HASH SHA256=736aeb64d86566d2236ddffa2865ee5d7a82d26c9016b36218fcc27ea4f09f86)
+FetchContent_Declare(leveldb
+  URL https://codeload.github.com/google/leveldb/tar.gz/refs/tags/1.23
+  URL_HASH SHA256=9a37f8a6174f09bd622bc723b55881dc541cd50747cbd08831c2a82d620f6d76)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+set(HAVE_SNAPPY ON CACHE BOOL "" FORCE)
+set(HAVE_CRC32C OFF CACHE BOOL "" FORCE)
+set(HAVE_TCMALLOC OFF CACHE BOOL "" FORCE)
+set(HAVE_CLANG_THREAD_SAFETY OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF)
+FetchContent_MakeAvailable(snappy leveldb)
+if(NOT MSVC)
+  target_compile_options(snappy PRIVATE -Wno-error)
+  target_compile_options(leveldb PRIVATE -Wno-error)
+endif()
+target_link_libraries(terminal PRIVATE leveldb)
+configure_file("${snappy_SOURCE_DIR}/COPYING" "LICENSE-snappy" COPYONLY)
+configure_file("${leveldb_SOURCE_DIR}/LICENSE" "LICENSE-leveldb" COPYONLY)
 FetchContent_Declare(vterm
   URL https://www.leonerd.org.uk/code/libvterm/libvterm-0.3.3.tar.gz
   URL_HASH SHA256=09156f43dd2128bd347cbeebe50d9a571d32c64e0cf18d211197946aff7226e0)

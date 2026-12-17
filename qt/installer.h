@@ -20,8 +20,11 @@ inline QString installTarget() {
     QString suffix = "/Contents/MacOS/t-launcher-qt";
     if (exe.endsWith(".app" + suffix))
         return exe.chopped(suffix.size());
+    if (exe.endsWith(".app/Contents/MacOS/t-launcher"))
+        return exe.chopped(QString("/Contents/MacOS/t-launcher").size());
 #elif defined(Q_OS_WIN)
-    if (exe.endsWith("/t-launcher-qt/t-launcher-qt.exe", Qt::CaseInsensitive))
+    if (exe.endsWith("/t-launcher-qt/t-launcher-qt.exe", Qt::CaseInsensitive) ||
+        exe.endsWith("/t-launcher/t-launcher.exe", Qt::CaseInsensitive))
         return QFileInfo(exe).absolutePath();
 #else
     if (exe == "/opt/t-launcher-qt/t-launcher-qt")

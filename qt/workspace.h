@@ -1,5 +1,6 @@
 #pragma once
 #include "explorer.h"
+#include "electron-import.h"
 #include "ssh-errors.h"
 #include "project-options.h"
 #include "transfers.h"
@@ -722,8 +723,12 @@ class Workspace : public QWidget {
         sessions->setCurrentWidget(t);
         hideGroups = p["qtHideGroups"].toBool();
         auto sidebar = QByteArray::fromBase64(str(p, "qtSidebar").toLatin1());
-        if (sidebar.isEmpty() || !horizontal->restoreState(sidebar))
+        if (sidebar.isEmpty() || !horizontal->restoreState(sidebar)) {
             horizontal->restoreState(initialSidebar);
+            int width = p["legacyWidth"].toInt();
+            if (width > 0)
+                horizontal->setSizes({qBound(132, width, 4096), 840});
+        }
         auto view = commandViews.value(key);
         if (!commandViews.contains(key) && p["rememberLayout"].toBool())
             view.group = str(p, "qtGroup");
@@ -1578,35 +1583,48 @@ class Workspace : public QWidget {
         setMinimumSize(850, 520);
         resize(1320, 820);
         QDir().mkpath(dir);
-        QString source = file;
-        if (!test && !QFile::exists(file)) {
+        bool declined = false;
+        if (!test) {
 #ifdef Q_OS_MACOS
-            auto existing =
-                QDir::homePath() + "/Library/Application Support/t-launcher/projects.json";
+            QString legacy = QDir::homePath() + "/Library/Application Support/t-launcher";
 #elif defined(Q_OS_WIN)
-            auto existing = qEnvironmentVariable("APPDATA") + "/t-launcher/projects.json";
+            QString legacy = qEnvironmentVariable("APPDATA") + "/t-launcher";
 #else
-            auto existing =
-                QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) +
-                "/t-launcher/projects.json";
+            QString legacy = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                             + "/t-launcher";
 #endif
-            if (QFile::exists(existing) &&
-                QMessageBox::question(nullptr, "t-launcher Qt",
-                                      "Скопировать проекты и команды из Electron? Пароли и "
-                                      "автоматическое подключение по SSH переноситься не будут.") ==
-                    QMessageBox::Yes)
-                source = existing;
-        }
-        load(source);
-        apply(str(db, "accent"), str(db, "commandSyntaxTheme"));
-        if (source != file)
-            for (int i = 0; i < projects.size(); ++i) {
-                auto p = projects.at(i).toObject();
-                p["autoConnect"] = false;
-                p.remove("credentialId");
-                p.remove("useSudo");
-                projects[i] = p;
+            try {
+                if (QFile::exists(legacy + "/projects.json") &&
+                    (!QFile::exists(file) || !electron::readJson(file)["electronImported"].toBool())) {
+                    QMessageBox prompt(QMessageBox::Question, "Переход с Electron",
+                        "Скопировать проекты, команды, настройки и очередь из Electron?\n"
+                        "Закройте Electron. Данные Qt имеют приоритет. Пароли sudo и разрешение "
+                        "на автоподключение SSH не переносятся. Возобновляйте задания только в Qt.",
+                        QMessageBox::NoButton);
+                    auto importButton = prompt.addButton("Перенести", QMessageBox::AcceptRole);
+                    auto later = prompt.addButton("Позже", QMessageBox::RejectRole);
+                    auto skip = prompt.addButton("Больше не предлагать", QMessageBox::DestructiveRole);
+                    prompt.setDefaultButton(later);
+                    prompt.setEscapeButton(later);
+                    prompt.exec();
+                    declined = prompt.clickedButton() == skip;
+                    if (prompt.clickedButton() == importButton) {
+                        try {
+                            electron::migrate(legacy, dir);
+                        } catch (const QString &error) {
+                            QMessageBox::warning(nullptr, "Перенос не завершён",
+                                error + "\nПовторить перенос можно при следующем запуске.");
+                        }
+                    }
+                }
+            } catch (const QString &error) {
+                throw std::runtime_error(error.toStdString());
             }
+        }
+        load(file);
+        if (declined)
+            db["electronImported"] = true;
+        apply(str(db, "accent"), str(db, "commandSyntaxTheme"));
         auto base = new QVBoxLayout(this);
         base->setContentsMargins(0, 0, 0, 0);
         base->setSpacing(0);
@@ -1770,6 +1788,9 @@ class Workspace : public QWidget {
         outer->setSizes({235, 1085});
         horizontal->setSizes({198, 840});
         outer->restoreState(QByteArray::fromBase64(str(db, "outer").toLatin1()));
+        int width = db.take("legacyWidth").toInt();
+        if (width > 0)
+            outer->setSizes({qBound(185, width, 4096), 1085});
         initialSidebar = horizontal->saveState();
         // Seed existing projects from the former application-wide preference once.
         if (db.contains("horizontal") || db.contains("hideGroups")) {

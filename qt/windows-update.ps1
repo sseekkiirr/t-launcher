@@ -2,8 +2,10 @@ $ErrorActionPreference = 'Stop'
 $current = $env:TL_CURRENT
 $stage = $env:TL_STAGE
 $next = Join-Path $stage 't-launcher-qt'
-$exe = Join-Path $current 't-launcher-qt.exe'
-if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or (Split-Path $current -Leaf) -ne 't-launcher-qt') {
+$leaf = Split-Path $current -Leaf
+if ($leaf -notin @('t-launcher-qt', 't-launcher')) { throw 'Unexpected application directory' }
+$exe = Join-Path $current ($leaf + '.exe')
+if (!(Test-Path -LiteralPath $exe -PathType Leaf)) {
     throw 'Expected a dedicated t-launcher-qt directory'
 }
 if ($env:TL_ACTION -eq 'prepare') {
@@ -13,6 +15,9 @@ if ($env:TL_ACTION -eq 'prepare') {
     }
     if ([IO.File]::ReadAllText((Join-Path $next 'qt-version.txt')).Trim() -ne $env:TL_VERSION) {
         throw 'Unexpected application version'
+    }
+    if ($leaf -eq 't-launcher') {
+        Rename-Item -LiteralPath (Join-Path $next 't-launcher-qt.exe') -NewName 't-launcher.exe'
     }
     exit 0
 }
