@@ -27,7 +27,7 @@ jobs:
       - shell: bash
         run: |
           set -o pipefail
-          if [[ "$RUNNER_OS" == Windows ]]; then export CC=clang-cl; fi
+          if [[ "$RUNNER_OS" == Windows ]]; then export CC=clang-cl CXX=clang-cl; fi
           (cmake -S qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTL_CHECK=ON && cmake --build build) 2>&1 | tee compile.txt || {
             echo "::error::$(grep -i error compile.txt | head -5 | tr '\n' ' ')"
             exit 1

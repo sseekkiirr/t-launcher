@@ -11,6 +11,21 @@ class Terminal : public QWidget {
     int mouse = 0, offset = 0;
     QList<QList<VTermScreenCell>> history;
     int cw, ch;
+    int anchor=-1, end=-1;
+    int index(QPoint pos) const {
+        return qBound(0,pos.y()/ch,rows-1)*cols + qBound(0,pos.x()/cw,cols-1);
+    }
+    void copySelection() {
+        if(anchor<0) return;
+        QString data;
+        for(int i=qMin(anchor,end);i<=qMax(anchor,end);i++) {
+            if(i>qMin(anchor,end) && i%cols==0) data+='\n';
+            auto a=cell(i/cols,i%cols);
+            if(!a.chars[0]) data+=' ';
+            else data+=glyph(a);
+        }
+        QApplication::clipboard()->setText(data);
+    }
     QTimer timer;
 
     QColor color(VTermColor c) const {
@@ -42,6 +57,8 @@ class Terminal : public QWidget {
             if (a.chars[0]==UINT32_MAX) continue;
             auto fg=color(a.fg), bg=color(a.bg);
             if (a.attrs.reverse) std::swap(fg,bg);
+            if(anchor>=0 && r*cols+c>=qMin(anchor,end) && r*cols+c<=qMax(anchor,end))
+                bg=QColor("#33597c");
             QRect box(c*cw,r*ch,cw*qMax(1,int(a.width)),ch);
             p.fillRect(box,bg);
             if (!a.chars[0] || a.attrs.conceal) continue;
@@ -61,6 +78,7 @@ class Terminal : public QWidget {
         }
     }
     void resizeEvent(QResizeEvent *) override {
+        anchor=-1;
         cols=qMax(2,width()/cw);
         rows=qMax(2,height()/ch);
         offset=0;
@@ -76,9 +94,19 @@ class Terminal : public QWidget {
         return QWidget::event(e);
     }
     void keyPressEvent(QKeyEvent *e) override {
+        const bool shortcut=e->modifiers()==(Qt::ControlModifier|Qt::ShiftModifier);
+        if ((shortcut && e->key()==Qt::Key_C) || (anchor>=0 && e->matches(QKeySequence::Copy))) {
+            copySelection();
+            return;
+        }
         offset=0;
+        anchor=-1;
         update();
-        if (e->matches(QKeySequence::Paste) || e->keyCombination().toCombined()==(Qt::CTRL|Qt::SHIFT|Qt::Key_V).toCombined()) {
+        if ((shortcut && e->key()==Qt::Key_V)
+#ifdef Q_OS_MACOS
+            || e->matches(QKeySequence::Paste)
+#endif
+            ) {
             vterm_keyboard_start_paste(vt);
             pty.pending += QApplication::clipboard()->text().replace('\n','\r').toUtf8();
             vterm_keyboard_end_paste(vt);
@@ -110,12 +138,24 @@ class Terminal : public QWidget {
         else for(auto u:e->text().toUcs4()) vterm_keyboard_unichar(vt,u,mod);
     }
     void mousePressEvent(QMouseEvent *e) override {
-        if(!mouse) return;
+        if(!mouse || e->modifiers().testFlag(Qt::ShiftModifier)) {
+            if(e->type()==QEvent::MouseButtonPress) anchor=end=index(e->pos());
+            else if(end==anchor) anchor=-1;
+            update();
+            return;
+        }
         vterm_mouse_move(vt,e->pos().y()/ch,e->pos().x()/cw,VTERM_MOD_NONE);
         vterm_mouse_button(vt,e->button()==Qt::LeftButton?1:3,e->type()==QEvent::MouseButtonPress,VTERM_MOD_NONE);
     }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        if(anchor>=0) {
+            end=index(e->pos());
+            update();
+        } else if(mouse) vterm_mouse_move(vt,e->pos().y()/ch,e->pos().x()/cw,VTERM_MOD_NONE);
+    }
     void mouseReleaseEvent(QMouseEvent *e) override { mousePressEvent(e); }
     void wheelEvent(QWheelEvent *e) override {
+        anchor=-1;
         int d=e->angleDelta().y()>0?1:-1;
         if(mouse) vterm_mouse_button(vt,d>0?4:5,true,VTERM_MOD_NONE);
         else if(!alt) offset=qBound(0,offset+3*d,int(history.size()));
