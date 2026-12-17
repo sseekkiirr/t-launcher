@@ -1,5 +1,9 @@
 #include <QtWidgets>
 #include "pty.h"
+// Windows SDK defines small, also used as a libvterm cell attribute.
+#ifdef small
+#undef small
+#endif
 #include <vterm.h>
 
 class Terminal : public QWidget {
