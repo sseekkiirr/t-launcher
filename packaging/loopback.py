@@ -16,12 +16,18 @@ async def run(root):
     keyfile.write_bytes(client_key.export_private_key('openssh'))
     if os.name == 'nt':
         # Windows OpenSSH checks the ACL rather than POSIX mode bits.
-        sid = subprocess.check_output(
-            ['powershell.exe', '-NoProfile', '-Command',
-             '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
-            text=True).strip()
-        subprocess.run(['icacls', str(keyfile), '/inheritance:r',
-                        '/grant:r', f'*{sid}:(F)'], check=True)
+        subprocess.run(['powershell.exe', '-NoProfile', '-Command', """
+            $ErrorActionPreference = 'Stop'
+            $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            $acl = [Security.AccessControl.FileSecurity]::new()
+            $acl.SetOwner($owner)
+            $acl.SetAccessRuleProtection($true, $false)
+            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                $owner, 'FullControl', 'Allow'))
+            Set-Acl -LiteralPath $env:FIXTURE_KEY -AclObject $acl
+            $actual = Get-Acl -LiteralPath $env:FIXTURE_KEY
+            if ($actual.Access.Count -ne 1) { throw 'Unexpected test key permissions' }
+        """], env={**os.environ, 'FIXTURE_KEY': str(keyfile)}, check=True)
     else:
         keyfile.chmod(0o600)
     jail = root / 'sftp'
