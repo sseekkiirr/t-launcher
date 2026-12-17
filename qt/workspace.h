@@ -1,5 +1,6 @@
 #pragma once
 #include "explorer.h"
+#include "project-options.h"
 #include "transfers.h"
 
 namespace ui {
@@ -9,6 +10,141 @@ class Workspace : public QWidget {
     QHash<QString, Explorer *> explorers;
     QHash<QString, bool> exploring;
     QPushButton *filesButton = nullptr, *commandsButton = nullptr;
+    QLabel *brandIcon = nullptr;
+    QPushButton *sideSwitch = nullptr;
+    QList<QShortcut *> shortcuts;
+    Obj keys;
+    QString tip(QString title, QString key) const {
+        auto v = native(str(keys, key));
+        return v.isEmpty() ? title : title + " · " + v;
+    }
+    void hints() {
+        static const QMap<QString, QString> names = {
+            {"Проекты", "projects"},
+            {"Группы команд", "commands"},
+            {"Настройки приложения", "settings"},
+            {"Свернуть или восстановить терминал", "collapse"},
+            {"Развернуть или восстановить терминал", "expand"},
+            {"Новая вкладка", "newTab"},
+            {"Закрыть вкладку", "closeTab"},
+            {"Команды", "showCommands"},
+            {"Проводник", "showExplorer"}};
+        for (auto b : findChildren<QPushButton *>()) {
+            auto label = b->accessibleName();
+            if (names.contains(label))
+                b->setToolTip(tip(label, names.value(label)));
+        }
+        for (auto t : terminals)
+            for (int i = 0; i < t->count(); ++i)
+                t->setTabToolTip(i, tip("Предыдущая вкладка", "previousTab") + "\n" +
+                                        tip("Следующая вкладка", "nextTab"));
+    }
+    void invoke(QString key) {
+        auto t = terminals.value(active);
+        if (!t)
+            return;
+        if (key == "settings")
+            preferences();
+        else if (key.startsWith("project:"))
+            activate(key.mid(8));
+        else if (key == "previousProject" || key == "nextProject") {
+            int n = projects.size();
+            for (int i = 0; i < n; ++i)
+                if (projects.at(i)["id"] == active) {
+                    activate(projects.at((i + n + (key == "nextProject" ? 1 : -1)) % n)["id"]
+                                 .toString());
+                    break;
+                }
+        } else if (key == "projects")
+            sideSwitch->click();
+        else if (key == "commands") {
+            if (!exploring.value(active) && mode != "full" && toggleGroups->isVisible())
+                toggleGroups->click();
+        } else if (key == "collapse")
+            layoutMode(mode == "small" ? "" : "small");
+        else if (key == "expand")
+            layoutMode(mode == "full" ? "" : "full");
+        else if (key == "showCommands" || key == "showExplorer") {
+            if (mode != "full")
+                showFiles(key == "showExplorer");
+        } else if (key == "closeTab")
+            t->tabCloseRequested(t->currentIndex());
+        else {
+            if (mode == "small")
+                layoutMode("");
+            if (key == "newTab")
+                addTab(t);
+            else
+                t->setCurrentIndex((t->currentIndex() + t->count() + (key == "nextTab" ? 1 : -1)) %
+                                   t->count());
+        }
+    }
+    void bindKeys() {
+        for (auto b : shortcuts) {
+            b->setEnabled(false);
+            b->deleteLater();
+        }
+        shortcuts.clear();
+        keys = bindings(projects, db["shortcuts"].toObject());
+        db["shortcuts"] = keys;
+        for (auto key : keys.keys()) {
+            auto seq = QKeySequence(str(keys, key));
+            if (seq.isEmpty())
+                continue;
+            auto sc = new QShortcut(seq, this, [this, key] {
+                if (!QApplication::activeModalWidget())
+                    invoke(key);
+            });
+            sc->setAutoRepeat(false);
+            shortcuts << sc;
+        }
+        hints();
+    }
+    void themes() {
+        for (auto it = terminals.begin(); it != terminals.end(); ++it) {
+            auto p = find(projects, it.key());
+            for (auto w : it.value()->findChildren<QWidget *>())
+                if (auto term = dynamic_cast<Terminal *>(w))
+                    term->applyTheme(str(p, "terminalTheme"));
+        }
+    }
+    void apply(QString color, QString style) {
+        accent = displayed(color);
+        syntax = theme("syntax", style)["id"].toString();
+        ink = colors("syntax", syntax, "colors");
+        setStyleSheet(sheet(QString::fromUtf8(resource("workspace.qss"))));
+        if (brandIcon) {
+            brandIcon->setPixmap(icon("Rocket", accent).pixmap(32));
+            themes();
+            render();
+        }
+    }
+    void about(QWidget *parent, bool check = false) {
+        aboutQtBuild(
+            parent, db.value("checkOnStartup").toBool(true),
+            [this](bool enabled) {
+                db["checkOnStartup"] = enabled;
+                save();
+            },
+            check);
+    }
+    void preferences() {
+        if (QApplication::activeModalWidget())
+            return;
+        Preferences dialog(
+            this, db, projects, [this](QString a, QString t) { apply(a, t); },
+            [this](QWidget *w) { about(w); });
+        if (dialog.exec()) {
+            db["accent"] = dialog.color;
+            db["commandSyntaxTheme"] = dialog.syntaxName;
+            db["shortcuts"] = dialog.keys;
+            bindKeys();
+            save();
+        }
+        apply(str(db, "accent"), str(db, "commandSyntaxTheme"));
+        refresh();
+    }
+
     void showFiles(bool on) {
         auto p = current();
         exploring[active] = on;
@@ -194,14 +330,25 @@ class Workspace : public QWidget {
             vertical->setSizes({qMax(130, vertical->height() - h), h});
         }
     }
-    void launch(QTabWidget *tabs, int i, bool connectRemote = false) {
-        if (i < 0 || tabs != sessions->currentWidget() || loading)
+    void plugState(QTabWidget *tabs, QStackedWidget *page) {
+        if (sessions->currentWidget() != tabs || tabs->currentWidget() != page)
             return;
-        auto p = current();
+        plug->setVisible(!str(current(), "host").isEmpty() && !page->property("local").toBool());
+        plug->setText(page->property("pending").toBool()                   ? "Отменить повтор"
+                      : page->count() == 1                                 ? "Подключиться"
+                      : page->currentWidget()->property("closed").toBool() ? "Повторить"
+                                                                           : "Отключить");
+    }
+    void launch(QTabWidget *tabs, int i, bool connectRemote = false, bool retry = false) {
+        if (i < 0 || (!retry && (tabs != sessions->currentWidget() || loading)))
+            return;
+        auto uid = terminals.key(tabs);
+        auto p = find(projects, uid);
+        if (p.isEmpty())
+            return;
         auto page = static_cast<QStackedWidget *>(tabs->widget(i));
         auto host = page->property("local").toBool() ? QString() : str(p, "host");
-        plug->setVisible(!host.isEmpty());
-        plug->setEnabled(page->count() == 1 || page->currentWidget()->property("closed").toBool());
+        plugState(tabs, page);
         if (page->count() > 1 || (!host.isEmpty() && !connectRemote))
             return;
         auto folder = page->property("folder").toString();
@@ -224,9 +371,9 @@ class Workspace : public QWidget {
             args = {qEnvironmentVariable("SHELL", "/bin/sh"), "-l"};
 #endif
         } else {
-            if (host.startsWith('-') || host.contains(QRegularExpression("\\s")))
+            if (!host.contains(QRegularExpression("\\A(?!-)[a-zA-Z0-9_.@:-]+\\z")))
                 return;
-            args = {"ssh", "-tt", "-o", "ConnectTimeout=15"};
+            args = {"ssh", "-tt", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=20"};
             auto port = p["port"].toVariant().toString();
             if (!port.isEmpty())
                 args << "-p" << port;
@@ -243,27 +390,72 @@ class Workspace : public QWidget {
                 command = ("cd -- " + QString(home ? "$HOME/" : "") + "'" +
                            folder.replace("'", "'\\''") + "' && ");
             }
-            args << (command + "printf '\\033]" + marker + "\\007' && exec \"${SHELL:-/bin/sh}\" -i");
+            args << (command + "printf '\\033]" + marker +
+                     "\\007' && exec \"${SHELL:-/bin/sh}\" -i");
             folder.clear();
         }
         auto terminal = new Terminal(args, folder);
+        terminal->applyTheme(str(p, "terminalTheme"));
         terminal->waiting = marker.toUtf8();
         terminal->setMinimumSize(1, 1);
         tabs->setTabIcon(i, {});
         page->addWidget(terminal);
         page->setCurrentWidget(terminal);
-        if (!host.isEmpty())
-            plug->setEnabled(false);
-        terminal->exited = [this, tabs, page, terminal] {
-            if (tabs == sessions->currentWidget() && tabs->currentWidget() == page)
-                plug->setEnabled(true);
+        plugState(tabs, page);
+        terminal->exited = [=] {
             terminal->setProperty("closed", true);
-            terminal->setToolTip("Сеанс завершён. Откройте новую вкладку.");
-            int i = tabs->indexOf(page);
-            if (i >= 0)
-                tabs->setTabIcon(i, icon("X", "#ff99bd"));
+            int index = tabs->indexOf(page);
+            if (index < 0 || page->currentWidget() != terminal)
+                return;
+            tabs->setTabIcon(index, icon("X", "#ff99bd"));
+            plugState(tabs, page);
+            if (host.isEmpty()) {
+                terminal->setToolTip("Сеанс завершён. Откройте новую вкладку.");
+                return;
+            }
+            auto diagnostic = QString::fromUtf8(terminal->received).toLower();
+            bool lost = terminal->connected.isValid();
+            bool network = diagnostic.contains(
+                QRegularExpression("timed out|timeout, server|network is|no route|connection "
+                                   "(reset|refused|closed)|broken pipe|could not resolve"));
+            auto status = terminal->exitCode();
+            if (status != 255) {
+                terminal->message(lost ? "[SSH завершён]" : "[SSH · проверьте рабочую папку]");
+                return;
+            }
+            terminal->message(lost || network
+                                  ? "[Связь прервана. Проверьте сеть, VPN, адрес и порт.]"
+                              : diagnostic.contains("host key") ||
+                                      diagnostic.contains("identification has changed")
+                                  ? "[Сверьте ключ сервера с администратором.]"
+                                  : "[Проверьте имя пользователя и ключ SSH.]");
+            int attempts = page->property("attempts").toInt();
+            if (lost && terminal->connected.elapsed() >= 30000)
+                attempts = 0;
+            if (!find(projects, uid)["autoReconnect"].toBool() || attempts >= 3 ||
+                (!lost && (!network || !attempts)))
+                return;
+            int delay = 3 << attempts;
+            page->setProperty("attempts", attempts + 1);
+            page->setProperty("pending", true);
+            plugState(tabs, page);
+            terminal->message(
+                QString("[Переподключение через %1 с · %2/3]").arg(delay).arg(attempts + 1));
+            QTimer::singleShot(delay * 1000, terminal, [=] {
+                if (!page->property("pending").toBool() || tabs->indexOf(page) < 0 ||
+                    terminals.value(uid) != tabs || page->currentWidget() != terminal)
+                    return;
+                page->setProperty("pending", false);
+                plugState(tabs, page);
+                if (!find(projects, uid)["autoReconnect"].toBool())
+                    return;
+                page->removeWidget(terminal);
+                terminal->deleteLater();
+                launch(tabs, tabs->indexOf(page), true, true);
+            });
         };
-        terminal->setFocus();
+        if (tabs == sessions->currentWidget() && page == tabs->currentWidget() && !retry)
+            terminal->setFocus();
     }
     void addTab(QTabWidget *tabs, QString name = {}, QString folder = {}, bool local = false) {
         auto page = new QStackedWidget;
@@ -285,6 +477,7 @@ class Workspace : public QWidget {
         closeButton->setIconSize({14, 14});
         tabs->tabBar()->setTabButton(i, QTabBar::RightSide, closeButton);
         tabs->setCurrentIndex(i);
+        hints();
         if (!loading)
             launch(tabs, i, !folder.isEmpty() || current()["autoConnect"].toBool());
     }
@@ -316,8 +509,8 @@ class Workspace : public QWidget {
         auto rename = [=](int i) {
             if (i < 0)
                 return;
-            auto name = QInputDialog::getText(this, "Вкладка терминала", "Название", QLineEdit::Normal,
-                                              tabs->tabText(i))
+            auto name = QInputDialog::getText(this, "Вкладка терминала", "Название",
+                                              QLineEdit::Normal, tabs->tabText(i))
                             .trimmed();
             if (!name.isEmpty())
                 tabs->setTabText(i, name);
@@ -363,7 +556,8 @@ class Workspace : public QWidget {
         search->clear();
         loading = false;
         service->sync(projects);
-        showFiles(exploring.value(active, p["rememberLayout"].toBool() && p["qtExploring"].toBool()));
+        showFiles(
+            exploring.value(active, p["rememberLayout"].toBool() && p["qtExploring"].toBool()));
         refresh();
         layoutMode(p["rememberLayout"].toBool() ? str(p, "qtMode") : "");
         launch(t, t->currentIndex(), p["autoConnect"].toBool());
@@ -376,11 +570,19 @@ class Workspace : public QWidget {
             layoutMode("");
         auto term = dynamic_cast<Terminal *>(page->currentWidget());
         if (!term || !term->waiting.isEmpty() || term->property("closed").toBool()) {
-            QMessageBox::information(this, "Терминал", "Сначала откройте активный сеанс терминала.");
+            QMessageBox::information(this, "Терминал",
+                                     "Сначала откройте активный сеанс терминала.");
             return;
         }
         if (code.contains(QRegularExpression("[\\x00-\\x08\\x0b-\\x1f\\x7f]")))
             return;
+        auto p = current();
+        if (run && p["useSudo"].toBool() && !str(p, "credentialId").isEmpty() &&
+            !page->property("local").toBool() && code.contains(QRegularExpression("^sudo\\s+")) &&
+            !code.contains('\n') && !code.contains('\r')) {
+            runSudo(this, term, p, code);
+            return;
+        }
         term->pasteCommand(code, run);
     }
     void edit(QString kind, Obj item = {}, QString parent = {}, bool folder = false) {
@@ -389,7 +591,14 @@ class Workspace : public QWidget {
         QDialog d(this);
         d.setWindowTitle(folder ? "Группа" : project ? "Проект" : "Команда");
         d.resize(460, 200);
-        QFormLayout form(&d);
+        QVBoxLayout container(&d);
+        auto area = new QScrollArea;
+        area->setWidgetResizable(true);
+        container.addWidget(area);
+        auto fields = new QWidget;
+        area->setWidget(fields);
+        QFormLayout form(fields);
+        ProjectOptions options;
         form.setVerticalSpacing(12);
         auto field = [&](QString title, QString value) {
             auto line = new QLineEdit(value);
@@ -398,7 +607,8 @@ class Workspace : public QWidget {
         };
         auto name = field("Название", str(item, folder ? "group" : "name"));
         auto scope = fresh ? (project ? QString() : active) : str(item, "pid");
-        QLineEdit *host = nullptr, *path = nullptr, *port = nullptr, *key = nullptr, *desc = nullptr;
+        QLineEdit *host = nullptr, *path = nullptr, *port = nullptr, *key = nullptr,
+                  *desc = nullptr;
         QCheckBox *rememberView = nullptr, *automatic = nullptr, *common = nullptr;
         QComboBox *glyph = nullptr;
         QPlainTextEdit *code = nullptr;
@@ -413,17 +623,22 @@ class Workspace : public QWidget {
             automatic = new QCheckBox("Подключаться при открытии");
             automatic->setChecked(item["autoConnect"].toBool());
             form.addRow(automatic);
+            options.build(form, item, host, port, key, path, automatic);
             rememberView = new QCheckBox("Запоминать вид проекта");
             rememberView->setChecked(item["rememberLayout"].toBool());
+            rememberView->setToolTip(
+                "Размер терминала, команды или проводник, выбранная группа, панели и папки");
             form.addRow(rememberView);
         } else if (!folder) {
             desc = field("Описание", str(item, "desc"));
             code = new QPlainTextEdit(str(item, "code"));
+            code->setObjectName("shell");
+            new ShellHighlight(code->document());
             code->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
             form.addRow("Команда", code);
             glyph = new QComboBox;
-            for (QString g : {"Shell", "Folder", "Files", "HardDrive", "Monitor", "GitBranch", "Box",
-                              "Cloud", "Database", "Rocket", "Star", "Server", "Globe"})
+            for (QString g : {"Shell", "Folder", "Files", "HardDrive", "Monitor", "GitBranch",
+                              "Box", "Cloud", "Database", "Rocket", "Star", "Server", "Globe"})
                 glyph->addItem(icon(g), g);
             glyph->setCurrentText(str(item, "icon"));
             form.addRow("Значок", glyph);
@@ -495,11 +710,11 @@ class Workspace : public QWidget {
             auto del = button(
                 "Trash2", "Удалить",
                 [&] {
-                    if (QMessageBox::question(&d, "Удаление",
-                                              folder ? "Удалить группу, сохранив содержимое?"
-                                              : project
-                                                  ? "Закрыть вкладки и удалить проект с его командами?"
-                                                  : "Удалить команду?") == QMessageBox::Yes) {
+                    if (QMessageBox::question(
+                            &d, "Удаление",
+                            folder    ? "Удалить группу, сохранив содержимое?"
+                            : project ? "Закрыть вкладки и удалить проект с его командами?"
+                                      : "Удалить команду?") == QMessageBox::Yes) {
                         remove = true;
                         d.accept();
                     }
@@ -519,8 +734,10 @@ class Workspace : public QWidget {
                     QMessageBox::warning(&d, "t-launcher", "Заполните название и команду.");
                     return;
                 }
-                if (host && (host->text().trimmed().startsWith('-') ||
-                             (!port->text().isEmpty() && !port->hasAcceptableInput()))) {
+                if (host && options.remote() &&
+                    (!host->text().trimmed().contains(
+                         QRegularExpression("\\A(?!-)[a-zA-Z0-9_.@:-]+\\z")) ||
+                     (!port->text().isEmpty() && !port->hasAcceptableInput()))) {
                     QMessageBox::warning(&d, "SSH", "Проверьте хост и порт.");
                     return;
                 }
@@ -540,7 +757,11 @@ class Workspace : public QWidget {
         ok->setDefault(true);
         ok->setObjectName("primary");
         actions->addWidget(ok);
-        form.addRow(actions);
+        container.addLayout(actions);
+        d.resize(project && !folder ? 580 : 510,
+                 qMin(d.screen()->availableGeometry().height() - 90,
+                      project && !folder ? (options.remote() ? 735 : 560)
+                                         : form.sizeHint().height() + 95));
         if (!d.exec())
             return;
         auto gid = combo->currentData().toString();
@@ -585,10 +806,10 @@ class Workspace : public QWidget {
             item["groupColor"] = str(group(kind, gid), "groupColor");
             if (project) {
                 auto before = item;
-                item["host"] = host->text().trimmed();
+                item["host"] = options.remote() ? host->text().trimmed() : QString();
                 item["folder"] = path->text();
-                item["port"] = port->text();
-                item["key"] = key->text();
+                item["port"] = options.remote() ? port->text() : QString();
+                item["key"] = options.remote() ? key->text().trimmed() : QString();
                 item["autoConnect"] = automatic->isChecked() && !str(item, "host").isEmpty();
                 item["rememberLayout"] = rememberView->isChecked();
                 bool reset = remove;
@@ -601,6 +822,17 @@ class Workspace : public QWidget {
                                               "Закрыть сеансы проекта для смены подключения?") !=
                             QMessageBox::Yes)
                         return;
+                }
+                bool changed = false;
+                for (auto k : {"host", "port", "key"})
+                    changed |= before[k].toVariant().toString() != item[k].toString();
+                if (!options.save(item, changed, remove)) {
+                    QMessageBox::warning(this, "sudo",
+                                         "Не удалось обновить пароль. Проверьте доступ к "
+                                         "системному хранилищу. В Linux нужен secret-tool.");
+                    return;
+                }
+                if (reset && terminals.contains(uid)) {
                     auto old = terminals.take(uid);
                     sessions->removeWidget(old);
                     old->deleteLater();
@@ -608,6 +840,8 @@ class Workspace : public QWidget {
                 if (reset || !rememberView->isChecked()) {
                     item.remove("qtExplorer");
                     item.remove("qtExploring");
+                    for (auto k : {"qtMode", "qtGroup", "qtHeight"})
+                        item.remove(k);
                 }
                 if (reset) {
                     exploring.remove(uid);
@@ -627,6 +861,13 @@ class Workspace : public QWidget {
                     setGroups("cards", keep);
                 }
                 put(projects, item, remove);
+                if (!item["autoReconnect"].toBool() && terminals.contains(uid)) {
+                    auto t = terminals[uid];
+                    for (int i = 0; i < t->count(); ++i)
+                        t->widget(i)->setProperty("pending", false);
+                }
+                themes();
+                bindKeys();
                 activate(remove ? projects.first()["id"].toString() : uid);
                 return;
             }
@@ -690,6 +931,7 @@ class Workspace : public QWidget {
                 auto p = v.toObject();
                 auto item = new QTreeWidgetItem(nodes.value(groupId(p), root), {str(p, "name")});
                 item->setData(0, Qt::UserRole + 1, str(p, "id"));
+                item->setToolTip(0, tip(str(p, "name"), "project:" + str(p, "id")));
                 item->setIcon(0, icon(str(p, "host").isEmpty() ? "Monitor" : "Server"));
                 if (str(p, "id") == active)
                     view->setCurrentItem(item);
@@ -750,7 +992,8 @@ class Workspace : public QWidget {
                 menu.addAction(key.isEmpty() ? "Новая группа" : "Новая подгруппа",
                                [=] { edit(kind, {}, key, true); });
                 if (!key.isEmpty())
-                    menu.addAction("Изменить группу…", [=] { edit(kind, group(kind, key), {}, true); });
+                    menu.addAction("Изменить группу…",
+                                   [=] { edit(kind, group(kind, key), {}, true); });
             }
             menu.exec(QCursor::pos());
         });
@@ -813,10 +1056,12 @@ class Workspace : public QWidget {
         actions->setContentsMargins(10, 5, 5, 5);
         actions->setSpacing(3);
         actions->addWidget(new Preview(code, large), 1);
-        actions->addWidget(button("ClipboardPaste", "Вставить", [=] { issue(code, false); }), 0,
-                           Qt::AlignTop);
+        auto paste = button("ClipboardPaste", "Вставить", [=] { issue(code, false); });
+        if (syntax == "paper")
+            paste->setIcon(icon("ClipboardPaste", ink[1]));
+        actions->addWidget(paste, 0, Qt::AlignTop);
         auto play = button("Play", "Выполнить", [=] { issue(code, true); });
-        play->setIcon(icon("Play", color));
+        play->setIcon(icon("Play", syntax == "paper" ? ink[2] : color));
         play->setStyleSheet(style);
         actions->addWidget(play, 0, Qt::AlignTop);
         layout->addWidget(line);
@@ -917,8 +1162,8 @@ class Workspace : public QWidget {
             e->type() != QEvent::Drop)
             return false;
         auto drop = static_cast<QDropEvent *>(e);
-        if (drop->source() != this || dragged.isEmpty() || (tree == side) != (dragKind == "projects") ||
-            (!tree && dragType == "folder"))
+        if (drop->source() != this || dragged.isEmpty() ||
+            (tree == side) != (dragKind == "projects") || (!tree && dragType == "folder"))
             return false;
         drop->acceptProposedAction();
         if (e->type() != QEvent::Drop)
@@ -987,8 +1232,8 @@ class Workspace : public QWidget {
                 continue;
             if (filters->checkedId() == 2 && !pid.isEmpty())
                 continue;
-            auto haystack =
-                str(c, "name") + " " + str(c, "desc") + " " + str(c, "code") + " " + str(c, "group");
+            auto haystack = str(c, "name") + " " + str(c, "desc") + " " + str(c, "code") + " " +
+                            str(c, "group");
             if (!haystack.contains(search->text(), Qt::CaseInsensitive))
                 continue;
             if (str(c, "id") == expanded) {
@@ -1023,19 +1268,21 @@ class Workspace : public QWidget {
         setObjectName("window");
         setWindowTitle("t-launcher");
         setWindowIcon(QIcon(":/rocket.png"));
-        setStyleSheet(QString::fromUtf8(resource("workspace.qss")));
+
         setMinimumSize(850, 520);
         resize(1320, 820);
         QDir().mkpath(dir);
         QString source = file;
         if (!test && !QFile::exists(file)) {
 #ifdef Q_OS_MACOS
-            auto existing = QDir::homePath() + "/Library/Application Support/t-launcher/projects.json";
+            auto existing =
+                QDir::homePath() + "/Library/Application Support/t-launcher/projects.json";
 #elif defined(Q_OS_WIN)
             auto existing = qEnvironmentVariable("APPDATA") + "/t-launcher/projects.json";
 #else
-            auto existing = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) +
-                            "/t-launcher/projects.json";
+            auto existing =
+                QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) +
+                "/t-launcher/projects.json";
 #endif
             if (QFile::exists(existing) &&
                 QMessageBox::question(nullptr, "t-launcher Qt",
@@ -1045,10 +1292,13 @@ class Workspace : public QWidget {
                 source = existing;
         }
         load(source);
+        apply(str(db, "accent"), str(db, "commandSyntaxTheme"));
         if (source != file)
             for (int i = 0; i < projects.size(); ++i) {
                 auto p = projects.at(i).toObject();
                 p["autoConnect"] = false;
+                p.remove("credentialId");
+                p.remove("useSudo");
                 projects[i] = p;
             }
         auto base = new QVBoxLayout(this);
@@ -1071,18 +1321,19 @@ class Workspace : public QWidget {
         auto leftBox = new QVBoxLayout(left);
         leftBox->setContentsMargins(9, 18, 9, 8);
         auto brand = row(leftBox);
-        auto rocket = label("");
-        rocket->setPixmap(icon("Rocket", "#91caff").pixmap(32));
+        auto rocket = brandIcon = label("");
+        rocket->setPixmap(icon("Rocket", accent).pixmap(32));
         brand->addSpacing(9);
         brand->addWidget(rocket);
         brand->addSpacing(4);
         brand->addWidget(label("t-launcher", "heading"), 1);
+        brand->addWidget(button("Settings", "Настройки приложения", [this] { preferences(); }));
         leftBox->addSpacing(16);
         auto projectsBar = row(leftBox);
         projectsBar->addSpacing(9);
         projectsBar->addWidget(label("ПРОЕКТЫ", "muted"), 1);
-        projectsBar->addWidget(
-            button("FolderPlus", "Новая группа проектов", [this] { edit("projects", {}, {}, true); }));
+        projectsBar->addWidget(button("FolderPlus", "Новая группа проектов",
+                                      [this] { edit("projects", {}, {}, true); }));
         projectsBar->addWidget(button("Plus", "Новый проект", [this] { edit("projects"); }));
         leftBox->addWidget(side, 1);
         bindTree(side, "projects");
@@ -1093,10 +1344,10 @@ class Workspace : public QWidget {
         rightBox->setContentsMargins(0, 0, 0, 0);
         auto header = row(rightBox);
         header->setContentsMargins(12, 12, 16, 9);
-        header->addWidget(button("PanelLeft", "Проекты", [=] {
-            db["hideSide"] = !left->isHidden();
-            left->setVisible(left->isHidden());
-        }));
+        header->addWidget(sideSwitch = button("PanelLeft", "Проекты", [=] {
+                              db["hideSide"] = !left->isHidden();
+                              left->setVisible(left->isHidden());
+                          }));
         auto info = new QVBoxLayout;
         info->setSpacing(2);
         for (auto line : {heading, address}) {
@@ -1109,6 +1360,22 @@ class Workspace : public QWidget {
             [this] {
                 auto tabs = terminals.value(active);
                 auto page = static_cast<QStackedWidget *>(tabs->currentWidget());
+                page->setProperty("attempts", 0);
+                if (page->property("pending").toBool()) {
+                    page->setProperty("pending", false);
+                    plugState(tabs, page);
+                    return;
+                }
+                if (page->count() > 1 && !page->currentWidget()->property("closed").toBool()) {
+                    if (QMessageBox::question(this, "SSH", "Закрыть SSH-сеанс в этой вкладке?") !=
+                        QMessageBox::Yes)
+                        return;
+                    auto old = page->currentWidget();
+                    page->removeWidget(old);
+                    old->deleteLater();
+                    plugState(tabs, page);
+                    return;
+                }
                 if (page->currentWidget()->property("closed").toBool()) {
                     auto old = page->currentWidget();
                     page->removeWidget(old);
@@ -1152,9 +1419,10 @@ class Workspace : public QWidget {
         search->setClearButtonEnabled(true);
         search->setMaximumWidth(260);
         tools->addWidget(search);
-        tools->addWidget(
-            button("FolderPlus", "Новая группа команд", [this] { edit("cards", {}, selected, true); }));
-        auto add = button("", "Новая команда", [this] { edit("cards", {}, selected); }, "＋ Команда");
+        tools->addWidget(button("FolderPlus", "Новая группа команд",
+                                [this] { edit("cards", {}, selected, true); }));
+        auto add =
+            button("", "Новая команда", [this] { edit("cards", {}, selected); }, "＋ Команда");
         add->setObjectName("primary");
         tools->addWidget(add);
         auto filter = row(commands);
@@ -1184,34 +1452,35 @@ class Workspace : public QWidget {
         outer->restoreState(QByteArray::fromBase64(str(db, "outer").toLatin1()));
         horizontal->restoreState(QByteArray::fromBase64(str(db, "horizontal").toLatin1()));
         left->setVisible(!db["hideSide"].toBool());
-        auto shortcut = [this](QString key, std::function<void()> action) {
-            new QShortcut(QKeySequence(key), this, action);
-        };
+        auto appButton = button("", "Настройки приложения", [this] { preferences(); }, "⋯");
+        header->addWidget(appButton);
+        appButton->setVisible(left->isHidden());
+        connect(sideSwitch, &QPushButton::clicked, appButton,
+                [=] { appButton->setVisible(left->isHidden()); });
 #ifdef Q_OS_MACOS
-        shortcut("Ctrl+T", [this] { addTab(terminals[active]); });
-        shortcut("Ctrl+W", [this] {
-            auto t = terminals[active];
-            t->tabCloseRequested(t->currentIndex());
-        });
-#else
-        shortcut("Ctrl+Shift+T", [this] { addTab(terminals[active]); });
-        shortcut("Ctrl+Shift+W", [this] {
-            auto t = terminals[active];
-            t->tabCloseRequested(t->currentIndex());
-        });
+        if (!test) {
+            auto bar = new QMenuBar(this);
+            bar->setNativeMenuBar(true);
+            auto menu = bar->addMenu("t-launcher");
+            auto pref = menu->addAction("Настройки…", [this] { preferences(); });
+            pref->setMenuRole(QAction::PreferencesRole);
+            auto about = menu->addAction("О программе", [this] { this->about(this); });
+            menu->addAction("Проверить обновления…", [this] { this->about(this, true); });
+            about->setMenuRole(QAction::AboutRole);
+        }
 #endif
-        shortcut("Ctrl+Tab", [this] {
-            auto t = terminals[active];
-            t->setCurrentIndex((t->currentIndex() + 1) % t->count());
-        });
-        shortcut("Ctrl+1", [this] {
-            if (mode != "full")
-                showFiles(false);
-        });
-        shortcut("Ctrl+2", [this] {
-            if (mode != "full")
-                showFiles(true);
-        });
+        if (!test && db.value("checkOnStartup").toBool(true)) {
+            checkUpdates(this, [this, header](Release r, bool ok) {
+                if (ok && !r.url.isEmpty() && db.value("checkOnStartup").toBool(true)) {
+                    auto notice = button(
+                        "", "Доступна версия " + r.version, [this] { about(this, true); },
+                        "Обновление " + r.version);
+                    notice->setObjectName("primary");
+                    header->addWidget(notice);
+                }
+            });
+        }
+        bindKeys();
         auto last = str(db, "active");
         activate(find(projects, last).isEmpty() ? projects.first()["id"].toString() : last);
     }
@@ -1241,6 +1510,79 @@ class Workspace : public QWidget {
         }
         if (!terminal->text().contains("TL-UI-73429"))
             return 12;
+        auto shotSettings = qEnvironmentVariable("TL_SHOT");
+        bool checked = false;
+        QTimer::singleShot(0, this, [&] {
+            auto dialog = dynamic_cast<Preferences *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            auto combo = dialog->findChild<QComboBox *>("syntaxTheme");
+            auto capture = dynamic_cast<Capture *>(dialog->findChild<QPushButton *>("newTab"));
+            if (combo && capture) {
+                combo->setCurrentIndex(combo->findData("paper"));
+                auto swatches = dialog->findChildren<QPushButton *>("swatch");
+                if (swatches.size() > 1)
+                    swatches[1]->click();
+                checked = syntax == "paper" && accent == "#62dbc8" &&
+                          !capture->assign(QKeySequence("Ctrl+C")) &&
+                          !capture->assign(QKeySequence("Ctrl+1")) &&
+                          capture->assign(QKeySequence("F8"));
+                if (!shotSettings.isEmpty())
+                    dialog->grab().save(shotSettings + ".settings.png");
+            }
+            dialog->accept();
+        });
+        preferences();
+        if (!checked || str(keys, "newTab") != "F8" || syntax != "paper")
+            return 21;
+        if (!t->cornerWidget()->findChildren<QPushButton *>().first()->toolTip().contains(
+                native("F8")))
+            return 27;
+        invoke("expand");
+        invoke("showExplorer");
+        if (exploring.value(active) || mode != "full")
+            return 28;
+        invoke("expand");
+        invoke("projects");
+        invoke("projects");
+        invoke("newTab");
+        if (t->count() != 2)
+            return 29;
+        invoke("previousTab");
+        if (t->currentIndex() != 0)
+            return 30;
+        invoke("nextTab");
+        invoke("closeTab");
+        if (t->count() != 1)
+            return 31;
+        QTimer::singleShot(0, this, [&] {
+            auto d = static_cast<QDialog *>(QApplication::activeModalWidget());
+            d->findChild<QComboBox *>("syntaxTheme")->setCurrentIndex(2);
+            d->reject();
+        });
+        preferences();
+        if (syntax != "paper")
+            return 22;
+        QTimer::singleShot(0, this, [&] {
+            auto d = static_cast<QDialog *>(QApplication::activeModalWidget());
+            auto combo = d->findChild<QComboBox *>("terminalTheme");
+            combo->setCurrentIndex(combo->findData("forest"));
+            if (!shotSettings.isEmpty())
+                d->grab().save(shotSettings + ".project.png");
+            d->accept();
+        });
+        edit("projects", current());
+        if (t != terminals.value(active) ||
+            terminal->property("terminalTheme").toString() != "forest" ||
+            !terminal->text().contains("TL-UI-73429"))
+            return 23;
+        if (palettes("syntax").size() != 5 || palettes("terminal").size() != 6)
+            return 24;
+        QPlainTextEdit editor;
+        editor.setPlainText("git status --short && echo \"$HOME\" # note");
+        ShellHighlight high(editor.document());
+        if (editor.document()->firstBlock().layout()->formats().size() < 6)
+            return 25;
         addTab(t, "Test");
         t->tabBar()->moveTab(1, 0);
         if (t->tabText(0) != "Test")
@@ -1248,21 +1590,29 @@ class Workspace : public QWidget {
         auto session = t->currentWidget();
         auto original = active;
         projects.append(Obj{{"id", "two"}, {"name", "Other"}, {"folder", "~"}});
-        activate("two");
-        if (terminals[active] == t)
+        auto bindingsForTest = keys;
+        bindingsForTest["project:two"] = "F9";
+        db["shortcuts"] = bindingsForTest;
+        bindKeys();
+        invoke("project:two");
+        if (terminals[active] == t || str(keys, "project:two") != "F9")
             return 6;
-        activate(original);
+        invoke("previousProject");
+        if (active != original)
+            return 32;
         if (t->currentWidget() != session)
             return 7;
         auto uid = id();
         setGroups(
             "cards",
-            Arr{Obj{{"group", "Build"}, {"groupId", uid}, {"groupColor", "#a5dc83"}, {"pid", active}}});
+            Arr{Obj{
+                {"group", "Build"}, {"groupId", uid}, {"groupColor", "#a5dc83"}, {"pid", active}}});
         auto item = cards.first().toObject();
         item["color"] = "#ff99bd";
         item["groupId"] = uid;
         item["group"] = "Build";
-        item["code"] = QString("cd /home/sekir/docker/") + QString(400, 'x') + "\nline2\nline3\nline4";
+        item["code"] =
+            QString("cd /home/sekir/docker/") + QString(400, 'x') + "\nline2\nline3\nline4";
         item["desc"] =
             QString("Проверить рабочую папку и подготовить окружение перед запуском команды");
         cards[0] = item;
@@ -1276,9 +1626,9 @@ class Workspace : public QWidget {
         if (!first || first->property("tint").toString() != "#ff99bd")
             return 3;
         auto rowCards = scroll->widget()->findChildren<QFrame *>("card");
-        if (columns > 1 &&
-            (first->height() != rowCards[1]->height() ||
-             first->findChild<QFrame *>("code")->y() != rowCards[1]->findChild<QFrame *>("code")->y()))
+        if (columns > 1 && (first->height() != rowCards[1]->height() ||
+                            first->findChild<QFrame *>("code")->y() !=
+                                rowCards[1]->findChild<QFrame *>("code")->y()))
             return 13;
         auto shot = qEnvironmentVariable("TL_SHOT");
         if (!shot.isEmpty())
@@ -1362,10 +1712,14 @@ class Workspace : public QWidget {
         save();
         service->shutdown();
         Workspace reopened(QFileInfo(file).absolutePath(), true);
+        if (str(reopened.keys, "newTab") != "F8" || accent != "#62dbc8" || syntax != "paper" ||
+            str(reopened.current(), "terminalTheme") != "forest")
+            return 26;
         if (!reopened.exploring.value(active) || !reopened.explorers.contains(active))
             return 19;
         if (reopened.active != active || reopened.terminals[active]->currentWidget() == nullptr ||
-            reopened.terminals[active]->tabText(reopened.terminals[active]->currentIndex()) != "Test")
+            reopened.terminals[active]->tabText(reopened.terminals[active]->currentIndex()) !=
+                "Test")
             return 10;
         return 0;
     }

@@ -1,4 +1,5 @@
 #include <QtWidgets>
+#include "themes.h"
 #include "pty.h"
 // Windows SDK defines small, also used as a libvterm cell attribute.
 #ifdef small
@@ -32,9 +33,12 @@ class Terminal : public QWidget {
     }
     QTimer timer;
 
+    QColor fgDefault="#e4e6ee",bgDefault="#101217",selection="#33597c",caret="#80c5ff";
+    QList<QColor> ansi;
     QColor color(VTermColor c) const {
-        if (VTERM_COLOR_IS_DEFAULT_FG(&c)) return QColor("#dee8f5");
-        if (VTERM_COLOR_IS_DEFAULT_BG(&c)) return QColor("#10151d");
+        if (VTERM_COLOR_IS_DEFAULT_FG(&c)) return fgDefault;
+        if (VTERM_COLOR_IS_DEFAULT_BG(&c)) return bgDefault;
+        if(VTERM_COLOR_IS_INDEXED(&c) && c.indexed.idx<ansi.size())return ansi.at(c.indexed.idx);
         vterm_screen_convert_color_to_rgb(screen,&c);
         return QColor(c.rgb.red,c.rgb.green,c.rgb.blue);
     }
@@ -55,14 +59,14 @@ class Terminal : public QWidget {
     }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
-        p.fillRect(rect(),QColor("#10151d"));
+        p.fillRect(rect(),bgDefault);
         for (int r=0;r<rows;r++) for (int c=0;c<cols;c++) {
             auto a = cell(r,c);
             if (a.chars[0]==UINT32_MAX) continue;
             auto fg=color(a.fg), bg=color(a.bg);
             if (a.attrs.reverse) std::swap(fg,bg);
             if(anchor>=0 && r*cols+c>=qMin(anchor,end) && r*cols+c<=qMax(anchor,end))
-                bg=QColor("#33597c");
+                bg=selection;
             QRect box(c*cw,r*ch,cw*qMax(1,int(a.width)),ch);
             p.fillRect(box,bg);
             if (!a.chars[0] || a.attrs.conceal) continue;
@@ -78,7 +82,7 @@ class Terminal : public QWidget {
         if (cursor && !offset) {
             VTermPos pos;
             vterm_state_get_cursorpos(vterm_obtain_state(vt),&pos);
-            p.fillRect(pos.col*cw,pos.row*ch,cw,ch,QColor(110,210,255,130));
+            p.fillRect(pos.col*cw,pos.row*ch,cw,ch,caret);
         }
     }
     void resizeEvent(QResizeEvent *) override {
@@ -173,9 +177,25 @@ public:
         return QString::fromUtf8(bytes.constData(),qMin(qsizetype(n),bytes.size()));
     }
     void grid(int w,int h) { resize(w*cw,h*ch); }
+    void applyTheme(QString name) {
+        auto t=ui::theme("terminal",name);
+        fgDefault=QColor(t["fg"].toString()); bgDefault=QColor(t["bg"].toString());
+        selection=QColor(t["selection"].toString());caret=QColor(t["cursor"].toString(ui::accent));caret.setAlpha(165);
+        ansi.clear();
+        for(auto v:ui::colors("terminal",name,"ansi"))ansi.append(QColor(v));
+        setProperty("terminalTheme",t["id"].toString());
+        update();
+    }
+    void message(QString text){
+        auto data=("\r\n"+text+"\r\n").toUtf8();
+        vterm_input_write(vt,data.constData(),data.size());
+        vterm_screen_flush_damage(screen); update();
+    }
     void send(QByteArray s) { pty.pending+=s; }
     std::function<void()> exited;
     QByteArray waiting,received;
+    QElapsedTimer connected;
+    int exitCode()const{return pty.exitCode;}
     void pasteCommand(QString code,bool run) {
         offset=0;
         auto before=pty.pending.size();
@@ -234,8 +254,8 @@ public:
                 if(!waiting.isEmpty()){
                     received+=data;
                     if(received.contains(waiting)) {
-                        waiting.clear(); received.clear();
-                    } else received=received.right(waiting.size());
+                        connected.start();waiting.clear(); received.clear();
+                    } else received=received.right(8192);
                 }
                 vterm_input_write(vt,data.constData(),data.size());
                 vterm_screen_flush_damage(screen);

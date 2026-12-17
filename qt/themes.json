@@ -1,0 +1,118 @@
+{
+  "terminal": [
+    {
+      "id": "default",
+      "name": "Как в приложении",
+      "bg": "#101217",
+      "fg": "#e4e6ee",
+      "selection": "#33597c",
+      "ansi": "2e3436 cc0000 0dbc79 c4a000 3b8eea 75507b 06989a d3d7cf 555753 ef2929 8ae234 fce94f 729fcf ad7fa8 34e2e2 eeeeec"
+    },
+    {
+      "id": "night",
+      "name": "Ночной синий",
+      "bg": "#101c30",
+      "fg": "#d8e6ff",
+      "cursor": "#72d9ff",
+      "selection": "#284568",
+      "ansi": "182840 ff818b 76d6a0 ffc979 79b9ff cba5ff 6edce5 c2d3e8 8194b2 ffa3ac a3f8bb ffe49b a2d6ff e0c6ff 9ef7ff f5faff"
+    },
+    {
+      "id": "forest",
+      "name": "Хвойный лес",
+      "bg": "#10231e",
+      "fg": "#d6ede0",
+      "cursor": "#91edb4",
+      "selection": "#285548",
+      "ansi": "142f25 f68c83 8bda97 e1c87d 82bde6 d49ad6 62d7c7 b5d2c7 79998d ffb7a8 bdf3b3 fde39f addbff f3bfec 97f8e6 f0fff8"
+    },
+    {
+      "id": "ember",
+      "name": "Угли",
+      "bg": "#251c19",
+      "fg": "#f5e1cd",
+      "cursor": "#ffb65c",
+      "selection": "#614232",
+      "ansi": "362825 ff8879 bbd682 ffc063 91bde7 e6a0c4 78d6ce dfcab8 a08b80 ffa996 dbec96 ffda88 b4dbff ffc1e4 9af6e7 fff7eb"
+    },
+    {
+      "id": "black",
+      "name": "Чёрный",
+      "bg": "#000000",
+      "fg": "#eeeeee",
+      "cursor": "#ffffff",
+      "selection": "#364862",
+      "ansi": "181818 ff6868 72dc72 f5df68 72abff e589ff 56dede dedede 929292 ff9999 aaffaa ffff99 aacfff ffb0ff aaffff ffffff"
+    },
+    {
+      "id": "paper",
+      "name": "Бумага · светлая",
+      "bg": "#faf7ef",
+      "fg": "#282c33",
+      "cursor": "#145998",
+      "selection": "#c1dcf4",
+      "ansi": "272b30 b1263b 216638 885309 195da5 833e8f 00676f 747474 62676c c42334 167043 925900 005ac1 922586 006b83 454b54"
+    }
+  ],
+  "syntax": [
+    {
+      "id": "default",
+      "name": "Стандартная",
+      "colors": "13151b d7dbeb 86caff 7edcd2 b4df9b ff9eb5 ffd18c ffab83 989fb4"
+    },
+    {
+      "id": "ocean",
+      "name": "Океан",
+      "colors": "0e2032 d5eafa 55dfce 9bbcff ffe08c ff99b6 84d9ff ffa48b 92aec7"
+    },
+    {
+      "id": "forest",
+      "name": "Хвойный лес",
+      "colors": "12241e daebe0 a6de80 f2c585 81d8bc ffab90 98ccff e0b3f7 95b4a2"
+    },
+    {
+      "id": "ember",
+      "name": "Угли",
+      "colors": "291d1b f3e2d7 ffa675 f5db82 ffc6b7 8edbd7 eeb3fa a4cef9 b9a39a"
+    },
+    {
+      "id": "paper",
+      "name": "Бумага · светлая",
+      "colors": "faf7ef 272e39 1858a0 915400 226534 982d60 703daa a03922 62696d"
+    }
+  ],
+  "palette": [
+    [
+      "Голубой",
+      "#80c5ff"
+    ],
+    [
+      "Бирюзовый",
+      "#62dbc8"
+    ],
+    [
+      "Зелёный",
+      "#a5dc83"
+    ],
+    [
+      "Жёлтый",
+      "#f5cf76"
+    ],
+    [
+      "Оранжевый",
+      "#ffab77"
+    ],
+    [
+      "Розовый",
+      "#ff99bd"
+    ],
+    [
+      "Фиолетовый",
+      "#b39aff"
+    ],
+    [
+      "Серый",
+      "#b5bdcc"
+    ]
+  ]
+}

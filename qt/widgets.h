@@ -56,32 +56,11 @@ inline QHBoxLayout *row(QBoxLayout *outer) {
     return r;
 }
 inline QString tint(Obj c, QString group) {
-    for (auto s : {str(c, "color"), group, str(c, "groupColor"), QString("#88c7ff")})
+    for (auto s : {str(c, "color"), group, str(c, "groupColor"), accent})
         if (QColor::isValidColorName(s))
             return QColor(s).name();
-    return "#88c7ff";
+    return accent;
 }
-inline QString html(QString text) {
-    static QRegularExpression re(
-        R"REGEX(("[^"]*"|'[^']*'|#[^\n]*|\$[\w{}]+|\b(?:cd|git|sudo|echo|export|source|ls|pwd|docker|ssh|npm|if|fi|then|else)\b|&&|\|\|))REGEX");
-    QString result;
-    int pos = 0;
-    auto matches = re.globalMatch(text);
-    while (matches.hasNext()) {
-        auto m = matches.next();
-        auto token = m.captured();
-        QString color = token.startsWith('#')                                  ? "#949eb3"
-                        : token.startsWith('$')                                ? "#ffacbd"
-                        : token.startsWith('"') || token.startsWith(QChar(39)) ? "#a5dc83"
-                                                                               : "#8ecbff";
-        result += text.mid(pos, m.capturedStart() - pos).toHtmlEscaped() +
-                  "<span style='color:" + color + "'>" + token.toHtmlEscaped() + "</span>";
-        pos = m.capturedEnd();
-    }
-    return "<span style='color:#d7dbeb;white-space:pre-wrap'>" + result +
-           text.mid(pos).toHtmlEscaped() + "</span>";
-}
-
 class CardText : public QWidget {
     QString value;
     bool compact;
@@ -144,8 +123,8 @@ class Preview : public QWidget {
         if (doc.idealWidth() > width()) {
             p.resetTransform();
             QLinearGradient fog(qMax(0,width()-46),0,width(),0);
-            fog.setColorAt(0,QColor(23,26,32,0));
-            fog.setColorAt(1,QColor("#171a20"));
+            fog.setColorAt(0,Qt::transparent);
+            fog.setColorAt(1,QColor(ink[0]));
             p.fillRect(rect(),fog);
         }
     }
@@ -162,7 +141,8 @@ class Preview : public QWidget {
         QTextOption option;
         option.setWrapMode(expanded ? QTextOption::WrapAtWordBoundaryOrAnywhere : QTextOption::NoWrap);
         doc.setDefaultTextOption(option);
-        doc.setHtml(html(expanded ? source : source.left(2048).simplified()));
+        doc.setPlainText(expanded ? source : source.left(2048).simplified());
+        new ShellHighlight(&doc);
         layoutText();
     }
 };

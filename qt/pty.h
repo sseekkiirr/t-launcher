@@ -40,6 +40,7 @@ class Pty {
     pid_t child = -1;
 #endif
 public:
+    int exitCode=-1;
     void start(QStringList args, short cols, short rows, QString folder) {
 #ifdef Q_OS_WIN
         HANDLE reader, writer;
@@ -132,9 +133,16 @@ public:
     }
     bool finished() {
 #ifdef Q_OS_WIN
-        return WaitForSingleObject(child,0)==WAIT_OBJECT_0;
+        if (WaitForSingleObject(child,0)!=WAIT_OBJECT_0)return false;
+        DWORD code=0;
+        if(GetExitCodeProcess(child,&code))exitCode=int(code);
+        return true;
 #else
-        if (child>0 && waitpid(child,nullptr,WNOHANG)==child) child=-1;
+        int status=0;
+        if (child>0 && waitpid(child,&status,WNOHANG)==child) {
+            if(WIFEXITED(status))exitCode=WEXITSTATUS(status);
+            child=-1;
+        }
         return child<0;
 #endif
     }
