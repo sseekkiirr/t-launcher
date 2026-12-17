@@ -25,13 +25,22 @@ if (!restart) {
     }),
   );
   fs.writeFileSync(
+    tmp + "/mock-shell",
+    `#!/bin/sh
+while [ ! -f "$T_LAUNCHER_TEST_PROFILE/drop" ]; do sleep 0.1; done
+rm "$T_LAUNCHER_TEST_PROFILE/drop"
+exit 255
+`,
+    { mode: 0o700 },
+  );
+  fs.writeFileSync(
     tmp + "/ssh",
     `#!/bin/sh
 while [ "$#" -gt 2 ]; do shift; done
 echo "$1" >> "$T_LAUNCHER_TEST_PROFILE/connections"
 [ "$1" = mock.invalid ] || exit 255
 [ ! -f "$T_LAUNCHER_TEST_PROFILE/fail" ] || exit 255
-export SHELL=/bin/sh
+export SHELL="$T_LAUNCHER_TEST_PROFILE/mock-shell"
 exec /bin/sh -c "$2"
 `,
     { mode: 0o700 },
@@ -65,6 +74,10 @@ app.on("browser-window-created", (_, win) => {
           await tick()
           const option=document.querySelector('[name=autoConnect]')
           if(option.checked)throw Error("Default enabled")
+          const reconnect=document.querySelector('[name=autoReconnect]')
+          if(reconnect.checked)throw Error('Reconnect enabled by default')
+          reconnect.click()
+          await tick()
           option.click()
           await tick()
           document.querySelector('form .primary').click()
@@ -92,6 +105,24 @@ app.on("browser-window-created", (_, win) => {
         `);
       }
       if (restart) {
+        fs.writeFileSync(tmp + "/drop", "");
+        await run(`
+          const session=find('.screen:not([hidden]) .xterm')
+          await wait('.sshState.waiting')
+          await wait('.sshState.connected')
+          if(session!==find('.screen:not([hidden]) .xterm'))throw Error("Terminal replaced")
+        `);
+        fs.writeFileSync(tmp + "/drop", "");
+        await run(`
+          await wait('.sshState.waiting')
+          find('.sshAction').click()
+          await wait('.sshState.closed')
+          await new Promise(resolve=>setTimeout(resolve,6250))
+          if(!find('.sshState.closed'))throw Error("Cancelled reconnect ran")
+          find('.sshAction').click()
+          await wait('.sshState.connected')
+        `);
+        console.log("SSH reconnect and cancellation passed");
         fs.writeFileSync(tmp + "/fail", "");
         await run(`
           window.confirm=()=>true
@@ -107,7 +138,7 @@ app.on("browser-window-created", (_, win) => {
       }
       assert.equal(
         fs.readFileSync(log, "utf8"),
-        "mock.invalid\n".repeat(restart ? 4 : 2),
+        "mock.invalid\n".repeat(restart ? 6 : 2),
       );
       console.log(
         restart
@@ -122,4 +153,4 @@ app.on("browser-window-created", (_, win) => {
   });
 });
 require("./main.cjs");
-setTimeout(() => app.exit(2), 20000);
+setTimeout(() => app.exit(2), 40000);

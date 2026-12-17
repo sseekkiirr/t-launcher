@@ -699,10 +699,12 @@ const api = {
           diagnostic = "";
         }
       }
-      if (sessions.has(id)) win.webContents.send("output", id, s);
+      if (sessions.get(id)?.proc === proc)
+        win.webContents.send("output", id, s);
     });
     proc.onExit(({ exitCode }) => {
-      if (!sessions.delete(id)) return;
+      if (sessions.get(id)?.proc !== proc) return;
+      sessions.delete(id);
       let message = "Сеанс завершён";
       if (p.host && !connected) {
         const hint =
@@ -714,7 +716,17 @@ const api = {
       } else if (p.host && exitCode === 255)
         message =
           "Соединение SSH прервано. Проверьте сеть и VPN, затем подключитесь снова.";
-      win.webContents.send("output", id, "\r\n[" + message + "]", true);
+      let reason = "closed";
+      if (p.host && exitCode === 255) {
+        if (connected) reason = "lost";
+        else if (
+          /timed out|timeout, server|network is (unreachable|down)|no route to host|connection (reset|refused|closed)|broken pipe|could not resolve hostname/i.test(
+            diagnostic,
+          )
+        )
+          reason = "network";
+      }
+      win.webContents.send("output", id, "\r\n[" + message + "]", true, reason);
     });
   },
   input: (id, s) => sessions.get(id)?.proc.write(s),
@@ -723,7 +735,13 @@ const api = {
   sudo: async (pid, cid) => {
     const p = project(pid),
       card = state.cards.find((c) => c.id === cid && (!c.pid || c.pid === pid));
-    if (!card || !p.auto || !p.secret || !/^sudo\s+/.test(card.code))
+    if (
+      !card ||
+      !p.auto ||
+      !p.secret ||
+      /[\r\n]/.test(card.code) ||
+      !/^sudo\s+/.test(card.code)
+    )
       throw Error("Проверьте настройки sudo");
     const marker = randomUUID();
     const cmd =

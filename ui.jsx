@@ -86,18 +86,32 @@ const { call } = window.bridge,
   terms = new Map();
 const error = (e) => alert(e.message.replace(/^.*?Error: /, ""));
 window.onunhandledrejection = (e) => error(e.reason);
-window.bridge.output((id, s, done) => {
+window.bridge.output((id, s, done, reason) => {
   let t = terms.get(id);
   if (t) {
     t.write(s);
     if (done) {
       t.dead = true;
-      t.ended?.();
+      t.ended?.(reason);
     }
   }
 });
-function Console({ theme, id, pid, visible, location, host, status }) {
+function Console({
+  autoReconnect,
+  theme,
+  id,
+  pid,
+  visible,
+  location,
+  host,
+  status,
+}) {
   const ref = useRef();
+  const reconnect = useRef(autoReconnect);
+  React.useLayoutEffect(() => {
+    reconnect.current = autoReconnect;
+    if (!autoReconnect) terms.get(id)?.cancelRetry?.();
+  }, [autoReconnect, id]);
   useEffect(() => {
     const t = new Terminal({
       fontFamily: "Menlo, monospace",
@@ -111,6 +125,18 @@ function Console({ theme, id, pid, visible, location, host, status }) {
     t.loadAddon(fit);
     t.open(ref.current);
     fit.fit();
+    let timer,
+      connectedAt = 0,
+      attempts = 0,
+      stopped = false;
+    const delays = [3, 6, 12];
+    t.cancelRetry = () => {
+      if (!timer) return;
+      clearTimeout(timer);
+      timer = null;
+      status("closed");
+      t.writeln("\r\n[Переподключение отменено]");
+    };
     if (host) {
       status("connecting");
       t.writeln("SSH · " + host + " · подключение…");
@@ -119,19 +145,59 @@ function Console({ theme, id, pid, visible, location, host, status }) {
         if (value !== id) return false;
         if (!t.dead) {
           t.connected = true;
+          connectedAt = Date.now();
           status("connected");
         }
         return true;
       });
-      t.ended = () => status(t.connected ? "closed" : "failed");
+      t.ended = (reason) => {
+        if (stopped) return;
+        // Brief reconnects must not restart the backoff loop indefinitely.
+        if (reason === "lost" && Date.now() - connectedAt >= 30000)
+          attempts = 0;
+        const retry =
+          reason === "lost" || (attempts > 0 && reason === "network");
+        if (!reconnect.current || !retry || attempts >= delays.length) {
+          status(t.connected && reason !== "lost" ? "closed" : "failed");
+          return;
+        }
+        const delay = delays[attempts++];
+        status("waiting");
+        t.writeln(
+          "\r\n[Повтор SSH через " +
+            delay +
+            " с · " +
+            attempts +
+            "/" +
+            delays.length +
+            "]",
+        );
+        timer = setTimeout(() => {
+          timer = null;
+          if (stopped || !reconnect.current) return;
+          t.connected = false;
+          t.dead = false;
+          status("connecting");
+          t.write(
+            "\x1b[?1049l\x1b[?2004l\x1b[0m\r\n[SSH · переподключение]\r\n",
+          );
+          openSession();
+        }, delay * 1000);
+      };
       t.focus();
     }
-    call("open", id, pid, t.cols, t.rows, location).catch((e) => {
-      t.ended?.();
-      t.dead = true;
-      t.writeln(e.message);
+    function openSession() {
+      call("open", id, pid, t.cols, t.rows, location).catch((e) => {
+        if (stopped) return;
+        t.ended?.();
+        t.dead = true;
+        t.writeln(e.message);
+      });
+    }
+    openSession();
+    t.onData((s) => {
+      if (!t.dead) call("input", id, s);
     });
-    t.onData((s) => call("input", id, s));
     const observer = new ResizeObserver(() => {
       if (ref.current?.clientWidth) {
         fit.fit();
@@ -140,6 +206,8 @@ function Console({ theme, id, pid, visible, location, host, status }) {
     });
     observer.observe(ref.current);
     return () => {
+      stopped = true;
+      clearTimeout(timer);
       observer.disconnect();
       terms.delete(id);
       call("close", id);
@@ -509,6 +577,7 @@ function Workspace({
   projectSidebar,
 }) {
   const commandSidebar = useSidebar(p.id);
+  const [expandedCard, expandCard] = use(null);
   const [initialLayout] = use(() => readLayout(p));
   const [restored] = use(() => restoreTabs(p));
   const paths = useRef(restored.paths);
@@ -752,8 +821,10 @@ function Workspace({
   }
   const remote = !!p.host && !paths.current[tab]?.local;
   const phase = states[tab] || "idle";
-  const busy = phase === "connecting" || phase === "connected";
+  const busy =
+    phase === "waiting" || phase === "connecting" || phase === "connected";
   function connect() {
+    if (phase === "waiting") return terms.get(tab)?.cancelRetry?.();
     if (busy) {
       if (
         phase === "connected" &&
@@ -790,8 +861,8 @@ function Workspace({
   useEffect(() => {
     if (!active || !p.host || p.autoConnect !== true) return;
     if (
-      tabs.some(
-        (id) => states[id] === "connected" || states[id] === "connecting",
+      tabs.some((id) =>
+        ["connected", "connecting", "waiting"].includes(states[id]),
       )
     )
       return;
@@ -806,7 +877,7 @@ function Workspace({
       {busy ? <Unplug /> : <Plug />}
       {phase === "connected"
         ? "Отключиться"
-        : phase === "connecting"
+        : busy
           ? "Отменить"
           : phase === "failed"
             ? "Повторить"
@@ -819,11 +890,36 @@ function Workspace({
         "Сначала подключитесь по SSH и дождитесь входа в рабочую папку.",
       );
     const t = terms.get(tab);
-    if (/[\x00-\x1f]/.test(code)) return alert("Недопустимые символы в пути");
+    if (/[\x00-\x08\x0b-\x1f\x7f]/.test(code))
+      return alert("Недопустимые символы в команде");
     if (!t || t.dead) return alert("Откройте новую вкладку терминала");
     if (paths.current[tab]?.local && card.pid)
       return alert("Для команды SSH-проекта выберите вкладку SSH");
     revealTerminal();
+    if (/[\n\t]/.test(code)) {
+      if (!t.modes.bracketedPasteMode) {
+        if (code.includes("\t"))
+          return alert(
+            "Оболочка может принять табуляцию за автодополнение. Замените её пробелами или включите режим bracketed paste.",
+          );
+        if (!execute)
+          return alert(
+            "Оболочка не поддерживает безопасную многострочную вставку. Строки могут выполниться сразу.",
+          );
+        if (
+          !confirm(
+            "Оболочка будет получать команды построчно. Выполнить все строки?",
+          )
+        )
+          return;
+        call("input", tab, code.replaceAll("\n", "\r") + "\r");
+      } else {
+        t.paste(code);
+        if (execute) call("input", tab, "\r");
+      }
+      t.focus();
+      return;
+    }
     if (
       !paths.current[tab]?.local &&
       execute &&
@@ -865,6 +961,7 @@ function Workspace({
                 {
                   idle: "Нет подключения",
                   connecting: "Подключение…",
+                  waiting: "Ожидание повтора SSH",
                   connected: "Подключено",
                   closed: "Отключено",
                   failed: "Ошибка SSH",
@@ -1025,8 +1122,14 @@ function Workspace({
         >
           {(c, drop) => {
             const Icon = icons[c.icon];
+            const large = expandedCard === c.id;
             return (
-              <article key={c.id} data-group={c.group || ""} {...drop}>
+              <article
+                key={c.id}
+                className={large ? "expandedCard" : ""}
+                data-group={c.group || ""}
+                {...drop}
+              >
                 <div className="row">
                   <b className={"badge " + c.icon}>
                     <Icon />
@@ -1034,6 +1137,19 @@ function Workspace({
                   <strong>{c.name}</strong>
                   <span className="grow" />
                   {!c.pid && <Globe aria-label="Общая" />}
+                  <button
+                    title={large ? "Свернуть карточку" : "Развернуть карточку"}
+                    aria-expanded={large}
+                    onClick={(e) => {
+                      const card = e.currentTarget.closest("article");
+                      expandCard(large ? null : c.id);
+                      requestAnimationFrame(() =>
+                        card.scrollIntoView({ block: "nearest" }),
+                      );
+                    }}
+                  >
+                    {large ? <Minimize2 /> : <Maximize2 />}
+                  </button>
                   <button title="Редактировать" onClick={() => edit(c)}>
                     <Pencil />
                   </button>
@@ -1221,6 +1337,7 @@ function Workspace({
         {tabs.map((id) =>
           p.host && !paths.current[id] ? null : (
             <Console
+              autoReconnect={p.autoReconnect === true}
               theme={p.terminalTheme}
               host={paths.current[id]?.local ? "" : p.host}
               status={(value) => setStatus(id, value)}
@@ -1445,12 +1562,18 @@ function App({ initial }) {
     else item.groupId = undefined;
     item.group ||= "";
     item.groupColor = item.group ? groupColor : undefined;
-    if (!remove && item.code && /[\x00-\x1f]/.test(item.code))
+    if (!remove && item.code && /[\x00-\x08\x0b-\x1f\x7f]/.test(item.code))
       return alert("Проверьте управляющие символы");
     if (!remove && !item.name?.trim()) return alert("Введите название");
     const key = project ? "projects" : "cards";
     if (project && !remote)
-      Object.assign(item, { host: "", key: "", port: "", autoConnect: false });
+      Object.assign(item, {
+        host: "",
+        key: "",
+        port: "",
+        autoConnect: false,
+        autoReconnect: false,
+      });
     const previous = project && projects.find((x) => x.id === item.id);
     const changed =
       previous &&
@@ -1734,6 +1857,23 @@ function App({ initial }) {
                       </small>
                     </label>
                   )}
+                  {remote && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        name="autoReconnect"
+                        checked={form.autoReconnect === true}
+                        onChange={(e) =>
+                          edit({ ...form, autoReconnect: e.target.checked })
+                        }
+                      />{" "}
+                      Переподключаться при обрыве SSH
+                      <small>
+                        До трёх попыток с паузами 3, 6 и 12 секунд. Команды
+                        повторно не запускаются.
+                      </small>
+                    </label>
+                  )}
                   <TerminalThemePicker
                     value={form.terminalTheme}
                     onChange={(terminalTheme) =>
@@ -1796,7 +1936,16 @@ function App({ initial }) {
                 <>
                   <label>Описание{field("desc")}</label>
                   <label>
-                    Команда{field("code", "Например, git status", true)}
+                    Команда
+                    <textarea
+                      name="code"
+                      rows={5}
+                      spellCheck={false}
+                      required
+                      placeholder="Например, git status"
+                      value={form.code || ""}
+                      onChange={(e) => edit({ ...form, code: e.target.value })}
+                    />
                   </label>
                   <div className="row wrap">
                     {Object.entries(icons).map(([icon, I]) => (

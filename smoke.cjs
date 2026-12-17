@@ -89,10 +89,20 @@ app.on("browser-window-created", (_, win) => {
  const result=[document.querySelectorAll('article').length,lines.includes(requireHome),document.querySelectorAll('.screen').length,document.querySelectorAll('.pane').length,document.querySelectorAll('.entry').length>0]
  const tick=()=>new Promise(r=>setTimeout(r,200))
  const type=async(el,value)=>{
- Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value)
+ Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,value)
  el.dispatchEvent(new Event('input',{bubbles:true}))
  await tick()
  }
+ const cards=[...document.querySelectorAll('main:not([hidden]) article')]
+ const expand=card=>card.querySelector('button[aria-expanded]').click()
+ expand(cards[0])
+ await tick()
+ if(!cards[0].matches('.expandedCard')||getComputedStyle(cards[0]).gridColumnEnd!=='-1')throw Error('Card expansion failed')
+ expand(cards[1])
+ await tick()
+ if(cards[0].matches('.expandedCard')||!cards[1].matches('.expandedCard'))throw Error('Two expanded cards')
+ expand(cards[1])
+ await tick()
  const chooseGroup=async name=>{
    const select=document.querySelector('form select[name=groupId]')
    const found=[...select.options].find(o=>o.textContent===name)
@@ -116,10 +126,18 @@ app.on("browser-window-created", (_, win) => {
  await chooseGroup('Demo group')
  click('.palette [title="Зелёный"]')
  await tick()
- await type(document.querySelector('form input[placeholder*=git]'),'pwd')
+ await type(document.querySelector('form textarea[placeholder*=git]'),['pwd','echo '+ 'x'.repeat(250),'pwd','pwd'].join(String.fromCharCode(10)))
  click('form .primary')
  await tick()
  result.push(document.querySelectorAll('main:not([hidden]) article').length)
+ const longCard=document.querySelector('main:not([hidden]) article[data-group="Demo group"]')
+ if(!longCard||longCard.querySelector('pre').textContent.split(String.fromCharCode(10)).length!==4)throw Error('Multiline card lost')
+ expand(longCard)
+ await tick()
+ const codeBlock=longCard.querySelector('pre')
+ if(codeBlock.scrollWidth>codeBlock.clientWidth+1||codeBlock.scrollHeight>codeBlock.clientHeight+1||!codeBlock.clientHeight)throw Error('Expanded card clips the command')
+ expand(longCard)
+ await tick()
  const sort=async(start,end,after=false)=>{
    const dataTransfer=new DataTransfer()
    if(!start.draggable)throw Error('Row not draggable')
@@ -141,7 +159,7 @@ app.on("browser-window-created", (_, win) => {
      await tick()
      await type(document.querySelector('form input'),name)
      await chooseGroup('Second')
-     if(commands)await type(document.querySelector('form input[placeholder*=git]'),'pwd')
+     if(commands)await type(document.querySelector('form textarea[placeholder*=git]'),'pwd')
      click('form .primary')
      await tick()
    }

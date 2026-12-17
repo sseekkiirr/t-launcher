@@ -176,13 +176,13 @@ app.on("browser-window-created", (_, win) => {
             if((kind==="projects"||original.pid)&&(!labels.includes("Second › Twin")||!labels.includes("Child › Empty › Twin")))throw Error("Missing distinct paths "+labels)
             if(kind==="cards"&&editor.querySelector("input[type=checkbox]").checked!==!original.pid)throw Error("Wrong scope")
             const type=async(input,value)=>{
-              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,value)
+              Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input),"value").set.call(input,value)
               input.dispatchEvent(new Event("input",{bubbles:true}))
               await tick()
             }
             const title="Created "+kind+" "+name
             await type(editor.querySelector("input"),title)
-            if(kind==="cards")await type(editor.querySelector("input[placeholder*=git]"),"pwd")
+            if(kind==="cards")await type(editor.querySelector("textarea[placeholder*=git]"),"pwd")
             editor.requestSubmit()
             await tick()
             const saved=(await window.bridge.call("init"))[kind].find(item=>item.name===title)

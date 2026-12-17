@@ -1096,3 +1096,40 @@ aside .caption button {
 .renameTab::backdrop {
   background: #06070bad;
 }
+form textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  min-height: 76px;
+  margin-top: 6px;
+  padding: 10px;
+  color: inherit;
+  background: #121419;
+  border: 1px solid #343742;
+  border-radius: 8px;
+  outline-color: var(--app-accent);
+  font: 13px/1.5 Menlo, monospace;
+  tab-size: 4;
+}
+.commandLine pre {
+  line-height: 1.5;
+  tab-size: 4;
+  max-height: calc(3lh + 12px);
+}
+article.expandedCard {
+  grid-column: 1 / -1;
+  border-color: var(--app-accent);
+}
+.expandedCard .commandLine {
+  align-items: flex-start;
+}
+.expandedCard pre {
+  max-height: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.expandedCard button[aria-expanded],
+.sshState.waiting {
+  color: var(--app-accent);
+}
