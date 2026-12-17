@@ -2,6 +2,9 @@
 set -eu
 # Run from repository root with Qt tools on PATH and a normal (TL_CHECK=OFF) build.
 build="${1:-build}"
+version=$(sed -n 's/^TL_RELEASE:STRING=//p' "$build/CMakeCache.txt")
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+grep -q '^TL_CHECK:BOOL=OFF$' "$build/CMakeCache.txt"
 mkdir -p release
 stage="$(mktemp -d "$PWD/release/qt-package-XXXXXX")"
 bundle="$stage/t-launcher Qt.app"
@@ -12,7 +15,7 @@ cp "$build/tl-files" "$contents/MacOS/"
 cp qt/LICENSE-lucide "$contents/Resources/"
 cp "${VTERM_SOURCE:-$build/_deps/vterm-src}/LICENSE" "$contents/Resources/LICENSE-libvterm"
 cp packaging/rocket.icns "$contents/Resources/"
-cat > "$contents/Info.plist" <<'PLIST'
+cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>t-launcher Qt</string>
@@ -20,7 +23,8 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>local.t-launcher.qt</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>rocket.icns</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$version</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
