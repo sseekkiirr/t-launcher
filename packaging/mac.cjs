@@ -43,6 +43,11 @@ try {
     path.resolve("node_modules/.cache/swift"),
     "packaging/icon.swift",
     icons,
+    path.join(out, "t-launcher.png"),
+  );
+  copy(
+    path.join(icons, "icon_256x256.png"),
+    path.join(out, "t-launcher-mac.png"),
   );
   // ICNS stores each PNG in a typed chunk with a big-endian length.
   function chunk(type, data) {
