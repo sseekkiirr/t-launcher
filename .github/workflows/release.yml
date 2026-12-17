@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/release.yml'
       - 'packaging/**'
+      - 'ssh.cjs'
+      - 'storage.cjs'
+      - 'main.cjs'
     tags: ['v*']
 
 permissions:
@@ -44,6 +47,18 @@ jobs:
         run: |
           npm ci
           node node_modules/electron/install.js
+      - uses: actions/setup-python@v6
+        if: matrix.target != 'mac'
+        with:
+          python-version: '3.12'
+      - name: Prepare isolated SSH fixture
+        if: matrix.target != 'mac'
+        run: python -m pip install asyncssh==2.22.0
+      - name: Test SSH and SFTP on runner loopback
+        if: matrix.target != 'mac'
+        env:
+          TERM: xterm-256color
+        run: python packaging/loopback.py
       - name: Build and test the Linux package
         if: matrix.target == 'linux'
         run: |

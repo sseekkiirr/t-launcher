@@ -16,6 +16,7 @@ module.exports = function runtime(res) {
     "queue.cjs",
     "storage.cjs",
     "ssh-errors.cjs",
+    "ssh.cjs",
     "dist",
   ])
     copy(file, path.join(app, file));
