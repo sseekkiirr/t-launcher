@@ -1,3 +1,4 @@
+import { accent } from "./accent.js";
 import {
   ShortcutProvider,
   useShortcutTitle,
@@ -106,9 +107,13 @@ function Console({ id, pid, visible, location, host, status }) {
       theme: {
         background: "#101217",
         foreground: "#e4e6ee",
-        cursor: "#ab98ff",
+        cursor: accent(),
       },
     });
+    const recolor = () => {
+      t.options.theme = { ...t.options.theme, cursor: accent() };
+    };
+    window.addEventListener("accentchange", recolor);
     terms.set(id, t);
     const fit = new FitAddon();
     t.loadAddon(fit);
@@ -144,6 +149,7 @@ function Console({ id, pid, visible, location, host, status }) {
     observer.observe(ref.current);
     return () => {
       observer.disconnect();
+      window.removeEventListener("accentchange", recolor);
       terms.delete(id);
       call("close", id);
       t.dispose();

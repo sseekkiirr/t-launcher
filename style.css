@@ -1,3 +1,8 @@
+:root {
+  --accent-light: color-mix(in srgb, var(--app-accent) 76%, white);
+  --accent-bg: color-mix(in srgb, var(--app-accent) 17%, #17191f);
+  accent-color: var(--app-accent);
+}
 * {
   box-sizing: border-box;
 }
@@ -94,7 +99,7 @@ small {
   color: #a7acbc;
 }
 .sidebarToggle[aria-expanded="false"] {
-  color: #bda6ff;
+  color: var(--app-accent);
 }
 .sidebarToggle:hover {
   color: white;
@@ -120,7 +125,7 @@ small {
   border-radius: 2px;
 }
 .sidebarDivider:is(:hover, :active, :focus-visible)::after {
-  background: #b39aff;
+  background: var(--app-accent);
 }
 body:has(.sidebarDivider:active) {
   user-select: none;
@@ -138,7 +143,7 @@ aside h2 {
 }
 .logo,
 .badge {
-  background: #ae98ff;
+  background: var(--app-accent);
   color: #191623;
   border-radius: 9px;
   padding: 8px;
@@ -167,8 +172,8 @@ header > div {
 .on,
 .run,
 .badge {
-  background: #332d4d;
-  color: #c2afff;
+  background: var(--accent-bg);
+  color: var(--accent-light);
 }
 main,
 .pane,
@@ -202,7 +207,7 @@ select,
   border: 1px solid #343742;
   min-width: 0;
   width: 100%;
-  outline-color: #a68aff;
+  outline-color: var(--app-accent);
 }
 .search {
   width: 195px;
@@ -214,12 +219,12 @@ select,
   border: 0;
 }
 .primary {
-  background: #b39aff;
+  background: var(--app-accent);
   color: #191525;
   font-weight: 650;
 }
 .primary:hover {
-  background: #ccbaff;
+  background: var(--accent-light);
   color: #191525;
 }
 .filters {
@@ -455,7 +460,7 @@ footer {
 }
 .terminalCollapse[aria-pressed="true"],
 .terminalExpand[aria-pressed="true"] {
-  color: #b69aff;
+  color: var(--app-accent);
 }
 .tabs {
   min-width: 0;
@@ -496,7 +501,7 @@ footer {
   overflow-wrap: anywhere;
 }
 .entry svg {
-  color: #ac9bf5;
+  color: var(--app-accent);
 }
 .back {
   position: fixed;
@@ -540,7 +545,7 @@ select {
 }
 form input[type="checkbox"] {
   width: auto;
-  accent-color: #ac91fa;
+  accent-color: var(--app-accent);
 }
 form > .row:last-child {
   margin-top: 20px;
@@ -560,7 +565,7 @@ form > .row:last-child {
 }
 article em {
   font-style: normal;
-  color: #baabf3;
+  color: var(--app-accent);
 }
 body {
   height: 100vh;
@@ -589,7 +594,7 @@ body {
 }
 .transfer > svg,
 .transfer b {
-  color: #bcaaff;
+  color: var(--app-accent);
 }
 .transfer.complete > svg,
 .complete b {
@@ -621,7 +626,7 @@ body {
   border: none;
   display: block;
   margin: 7px 0;
-  accent-color: #b19aff;
+  accent-color: var(--app-accent);
   border-radius: 3px;
   overflow: hidden;
 }
@@ -629,7 +634,7 @@ body {
   background: #373b47;
 }
 .transfer progress::-webkit-progress-value {
-  background: #b19aff;
+  background: var(--app-accent);
 }
 .complete progress::-webkit-progress-value {
   background: #68dac0;
@@ -669,11 +674,11 @@ body {
 }
 .queueBar > svg,
 .order {
-  color: #bcaaff;
+  color: var(--app-accent);
 }
 .transfer.dropTarget {
-  box-shadow: inset 0 0 0 2px #ac90ff;
-  background: #332d4d;
+  box-shadow: inset 0 0 0 2px var(--app-accent);
+  background: var(--accent-bg);
 }
 .order,
 .queueIndex {
@@ -708,14 +713,14 @@ body {
   border-radius: 5px;
 }
 .entry.selected {
-  color: #f1edff;
-  background: #463966;
+  color: #f4f6fa;
+  background: color-mix(in srgb, var(--app-accent) 28%, #17191f);
 }
 .folderToggle {
   padding: 6px;
   gap: 4px;
-  background: #303143;
-  color: #cfbeff;
+  background: var(--accent-bg);
+  color: var(--accent-light);
 }
 .folderRows {
   background: #161920;
@@ -763,7 +768,7 @@ body {
   color: #f9be85;
 }
 .childRow.dropTarget {
-  box-shadow: inset 0 2px #bfa6ff;
+  box-shadow: inset 0 2px var(--app-accent);
 }
 .childRow.cancelled .childPath {
   text-decoration: line-through;
@@ -809,7 +814,7 @@ body {
   min-height: 0;
 }
 .sshIdle > svg {
-  color: #b39aff;
+  color: var(--app-accent);
   width: 25px;
   height: 25px;
 }
@@ -844,14 +849,14 @@ body {
   color: #a7acbc;
 }
 .workspaceTabs [aria-selected="true"] {
-  color: #c7b6ff;
+  color: var(--accent-light);
 }
 .workspaceTabs [aria-selected="true"]::after {
   content: "";
   position: absolute;
   inset: auto 4px 0;
   height: 3px;
-  background: #b39aff;
+  background: var(--app-accent);
   border-radius: 3px 3px 0 0;
 }
 .panels > .pane:first-child:not(:only-child) {
@@ -902,23 +907,23 @@ aside .collection button[draggable] {
   text-align: center;
   border: 1px dashed #999fb2;
   border-radius: 8px;
-  color: #d5c9ff;
+  color: var(--accent-light);
 }
 [data-insert="inside"] {
-  outline: 2px solid #bda6ff;
+  outline: 2px solid var(--app-accent);
   outline-offset: 2px;
 }
 [data-insert="left"] {
-  box-shadow: -4px 0 #bda6ff;
+  box-shadow: -4px 0 var(--app-accent);
 }
 [data-insert="right"] {
-  box-shadow: 4px 0 #bda6ff;
+  box-shadow: 4px 0 var(--app-accent);
 }
 [data-insert="top"] {
-  box-shadow: 0 -3px #bda6ff;
+  box-shadow: 0 -3px var(--app-accent);
 }
 [data-insert="bottom"] {
-  box-shadow: 0 3px #bda6ff;
+  box-shadow: 0 3px var(--app-accent);
 }
 .groupDialog {
   background: transparent;
@@ -984,7 +989,7 @@ aside .caption button {
 }
 .shortcutDialog h3 {
   margin-top: 18px;
-  color: #c5b4ff;
+  color: var(--accent-light);
   font-size: 15px;
 }
 .shortcutDialog p {
@@ -1019,8 +1024,8 @@ aside .caption button {
 }
 .shortcutRow [data-shortcut]:hover,
 .shortcutRow .recording {
-  border-color: #b39aff;
-  color: #c9b9ff;
+  border-color: var(--app-accent);
+  color: var(--accent-light);
 }
 .shortcutActions {
   margin-top: 20px;
@@ -1043,4 +1048,27 @@ aside .caption button {
   overflow: auto;
   min-height: 0;
   padding: 0 4px;
+}
+.accentPicker {
+  margin-top: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.accentPicker .swatch {
+  padding: 0;
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  border: 0;
+  cursor: pointer;
+}
+.accentPicker .swatch:is(:hover, [aria-pressed=true]) {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.accentPicker input[type=color] {
+  width: 34px;
+  height: 30px;
+  padding: 2px;
+  cursor: pointer;
 }

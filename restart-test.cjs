@@ -37,6 +37,7 @@ app.on("browser-window-created", (_, win) => {
  if(!active('summary[title="Empty shared"][aria-current=true]')||active('article'))throw Error("Selected command group not restored")
  if(document.querySelector('aside').offsetWidth||active('header .sidebarToggle').getAttribute('aria-expanded')!=='false')throw Error('Project sidebar collapse not restored '+localStorage.getItem('sidebar:projects:collapsed')+' '+document.querySelector('aside').offsetWidth)
  if(!active('[role=tab][id$="-tab-1"]').title.endsWith('9'))throw Error("Explorer shortcut lost")
+ if(getComputedStyle(document.querySelector('aside .logo')).backgroundColor!=='rgb(98, 219, 200)')throw Error('Accent lost on restart')
  if(!document.querySelector('aside button.on').title.endsWith('7'))throw Error('Project shortcut lost on restart')
  if(!active('header .sidebarToggle').title.endsWith('8'))throw Error('Shortcut lost on restart')
  const mac=navigator.platform.startsWith('Mac')

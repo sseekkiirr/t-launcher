@@ -1,3 +1,10 @@
+import {
+  palette,
+  defaultAccent,
+  previewAccent,
+  savedAccent,
+  displayAccent,
+} from "./accent.js";
 import React, { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, RotateCcw, X } from "lucide-react";
 
@@ -178,13 +185,22 @@ export function useWorkspaceShortcuts(active, actions) {
 
 function ShortcutSettings({ labels, initial, close, save }) {
   const dialog = useRef(null);
+  const [color, setColor] = useState(savedAccent);
+  function choose(value) {
+    stop();
+    setColor(value);
+    previewAccent(value);
+  }
   const [draft, set] = useState(initial);
   const [record, listen] = useState(null);
   const [error, warn] = useState("");
   useLayoutEffect(() => {
     const node = dialog.current;
     node.showModal();
-    return () => node.close();
+    return () => {
+      node.close();
+      previewAccent(savedAccent());
+    };
   }, []);
   function stop() {
     listen(null);
@@ -271,15 +287,46 @@ function ShortcutSettings({ labels, initial, close, save }) {
           <X />
         </button>
       </div>
-      <h3 className="row">
-        <Keyboard />
-        Горячие клавиши
-      </h3>
-      <p>
-        Нажмите на сочетание и введите новое. Esc отменяет ввод. Повторное
-        нажатие сочетания терминала возвращает обычный размер.
-      </p>
       <div className="shortcutList">
+        <h3>Акцентный цвет</h3>
+        <div className="row accentPicker">
+          {Object.entries(palette).map(([name, value]) => (
+            <button
+              key={name}
+              title={name}
+              aria-label={name}
+              aria-pressed={color === value}
+              className="swatch"
+              style={{ background: value }}
+              onClick={() => choose(value)}
+            />
+          ))}
+          <label className="row">
+            Свой цвет
+            <input
+              type="color"
+              value={color}
+              onChange={(e) => choose(e.target.value)}
+            />
+          </label>
+          <button
+            title="Вернуть исходный цвет"
+            onClick={() => choose(defaultAccent)}
+          >
+            <RotateCcw />
+          </button>
+        </div>
+        {displayAccent(color) !== color && (
+          <p>Для читаемости оттенок осветлён до {displayAccent(color)}.</p>
+        )}
+        <h3 className="row">
+          <Keyboard />
+          Горячие клавиши
+        </h3>
+        <p>
+          Нажмите на сочетание и введите новое. Esc отменяет ввод. Повторное
+          нажатие сочетания терминала возвращает обычный размер.
+        </p>
         {Object.entries(labels).map(([key, label], index) => (
           <React.Fragment key={key}>
             {index === Object.keys(commonLabels).length && (
@@ -325,14 +372,17 @@ function ShortcutSettings({ labels, initial, close, save }) {
           }}
         >
           <RotateCcw />
-          По умолчанию
+          Сбросить клавиши
         </button>
         <span className="grow" />
         <button onClick={close}>Отмена</button>
         <button
           className="primary"
           disabled={!!record}
-          onClick={() => save(draft)}
+          onClick={() => {
+            localStorage.setItem("appAccent", color);
+            save(draft);
+          }}
         >
           Сохранить
         </button>
