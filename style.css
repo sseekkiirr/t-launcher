@@ -24,8 +24,7 @@ h2,
 .entry,
 .search,
 button,
-.badge,
-.logo {
+.badge {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -141,7 +140,10 @@ aside {
 aside h2 {
   margin: 0 8px 25px;
 }
-.logo,
+.logo {
+  width: 33px;
+  height: 33px;
+}
 .badge {
   background: var(--app-accent);
   color: #191623;

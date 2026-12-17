@@ -1670,9 +1670,27 @@ function App({ initial }) {
         <ResizableSidebar sidebar={projectSidebar}>
           <aside>
             <h2>
-              <b className="logo">
-                <Shell />
-              </b>
+              <svg
+                className="logo"
+                viewBox="160 160 704 704"
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  stroke="currentColor"
+                  strokeWidth="52"
+                  d="M369 546 C433 336 602 214 798 226 C810 422 688 591 478 655 Z M369 546 H220 C264 450 340 397 431 410 M478 655 V804 C574 760 627 684 614 593"
+                />
+                <g stroke="var(--app-accent)">
+                  <circle cx="612" cy="412" r="61" strokeWidth="46" />
+                  <path
+                    strokeWidth="56"
+                    d="M221 650 L303 724 L221 798 M338 798 H382"
+                  />
+                </g>
+              </svg>
               t-launcher
             </h2>
             <div className="row caption">

@@ -425,7 +425,7 @@ app.on("browser-window-created", (_, win) => {
         await press('KeyB')
         await press('KeyB',true)
         await press('Comma')
-        const accent=()=>getComputedStyle(document.querySelector('aside .logo')).backgroundColor
+        const accent=()=>getComputedStyle(document.querySelector('aside .logo circle')).stroke
         const original=accent()
         const pick=()=>document.querySelectorAll('.accentPicker .swatch')[1].click()
         pick()
