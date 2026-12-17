@@ -61,7 +61,7 @@ static int check(Terminal &term, QApplication &app) {
         term.grid(92,26);
         wait("Write Out",true,2);
         key(Qt::Key_O,{},true);
-        wait("File Name");
+        wait("tl-nano",true,4);
         key(Qt::Key_Return);
         wait("Wrote");
         key(Qt::Key_X,{},true);
