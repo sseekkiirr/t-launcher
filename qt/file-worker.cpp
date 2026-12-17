@@ -2,6 +2,11 @@
 #include <condition_variable>
 #include <iostream>
 #include <mutex>
+#ifdef Q_OS_WIN
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace files {
 using Lock = std::unique_lock<std::mutex>;
@@ -566,16 +571,35 @@ int main(int argc, char **argv) {
     return 1;
   try {
     Queue queue(app.arguments().at(1));
-    std::string line;
-    while (std::getline(std::cin, line)) {
-      auto msg =
-          QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();
-      if (msg["method"] == "stop")
+    // On macOS the SIGCHLD from OpenSSH can interrupt a blocking pipe
+    // read. Retry without discarding any partial JSON frame.
+    QByteArray buffer;
+    char chunk[16384];
+    bool stop = false;
+    while (!stop) {
+#ifdef Q_OS_WIN
+      auto n = ::_read(0, chunk, sizeof chunk);
+#else
+      auto n = ::read(STDIN_FILENO, chunk, sizeof chunk);
+#endif
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n <= 0)
         break;
-      try {
-        queue.dispatch(msg);
-      } catch (QString e) {
-        send({{"id", msg["id"]}, {"error", e}});
+      buffer.append(chunk, n);
+      qsizetype end;
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        auto msg = QJsonDocument::fromJson(buffer.left(end)).object();
+        buffer.remove(0, end + 1);
+        if (msg["method"] == "stop") {
+          stop = true;
+          break;
+        }
+        try {
+          queue.dispatch(msg);
+        } catch (QString e) {
+          send({{"id", msg["id"]}, {"error", e}});
+        }
       }
     }
     queue.shutdown();
