@@ -1,3 +1,4 @@
+import { CommandCode, CommandEditor } from "./CommandCode.jsx";
 import { terminalTheme, TerminalThemePicker } from "./TerminalTheme.jsx";
 import {
   ShortcutProvider,
@@ -1156,7 +1157,9 @@ function Workspace({
                 </div>
                 {c.desc && <p>{c.desc}</p>}
                 <div className="row commandLine">
-                  <pre>{c.code}</pre>
+                  <pre>
+                    <CommandCode text={c.code} />
+                  </pre>
                   <button
                     title="Вставить"
                     aria-label="Вставить"
@@ -1761,7 +1764,11 @@ function App({ initial }) {
                       : "Новая команда"}
                 </h2>
                 <span className="grow" />
-                <button type="button" onClick={() => edit(null)}>
+                <button
+                  type="button"
+                  title="Закрыть"
+                  onClick={() => edit(null)}
+                >
                   <X />
                 </button>
               </div>
@@ -1937,12 +1944,7 @@ function App({ initial }) {
                   <label>Описание{field("desc")}</label>
                   <label>
                     Команда
-                    <textarea
-                      name="code"
-                      rows={5}
-                      spellCheck={false}
-                      required
-                      placeholder="Например, git status"
+                    <CommandEditor
                       value={form.code || ""}
                       onChange={(e) => edit({ ...form, code: e.target.value })}
                     />

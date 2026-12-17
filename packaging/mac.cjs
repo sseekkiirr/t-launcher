@@ -118,6 +118,7 @@ try {
     "react-dom",
     "scheduler",
     "lucide-react",
+    "prismjs",
     "@xterm/xterm",
     "@xterm/addon-fit",
   ]) {

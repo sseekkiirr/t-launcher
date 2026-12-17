@@ -1062,11 +1062,11 @@ aside .caption button {
   border: 0;
   cursor: pointer;
 }
-.accentPicker .swatch:is(:hover, [aria-pressed=true]) {
+.accentPicker .swatch:is(:hover, [aria-pressed="true"]) {
   outline: 2px solid white;
   outline-offset: 2px;
 }
-.accentPicker input[type=color] {
+.accentPicker input[type="color"] {
   width: 34px;
   height: 30px;
   padding: 2px;
@@ -1076,7 +1076,9 @@ aside .caption button {
   margin-top: -8px;
   padding: 12px;
   border-radius: 8px;
-  font: 13px/1.4 Menlo, monospace;
+  font:
+    13px/1.4 Menlo,
+    monospace;
 }
 .tabLabel {
   max-width: 220px;
@@ -1096,20 +1098,87 @@ aside .caption button {
 .renameTab::backdrop {
   background: #06070bad;
 }
-form textarea {
+.commandEditor {
   display: block;
-  width: 100%;
-  resize: vertical;
-  min-height: 76px;
+  position: relative;
   margin-top: 6px;
-  padding: 10px;
-  color: inherit;
   background: #121419;
   border: 1px solid #343742;
   border-radius: 8px;
-  outline-color: var(--app-accent);
-  font: 13px/1.5 Menlo, monospace;
+  overflow: hidden;
+}
+.commandEditor:focus-within {
+  outline: 2px solid var(--app-accent);
+}
+.commandEditor textarea,
+.commandMirror {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 10px;
+  border: 0;
+  font:
+    13px/1.5 Menlo,
+    monospace;
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
   tab-size: 4;
+}
+.commandMirror {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  color: #d7dbeb;
+}
+.commandEditor textarea {
+  position: relative;
+  min-height: 76px;
+  resize: vertical;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--app-accent);
+}
+.commandEditor textarea::selection {
+  color: #fff;
+  background: #385676;
+}
+.commandEditor textarea::placeholder {
+  color: #949bad;
+}
+.sh-function,
+.sh-function-name,
+.sh-builtin {
+  color: #86caff;
+}
+.sh-parameter {
+  color: #7edcd2;
+}
+.sh-string {
+  color: #b4df9b;
+}
+.sh-keyword,
+.sh-operator,
+.sh-boolean {
+  color: #ff9eb5;
+}
+.sh-variable,
+.sh-environment,
+.sh-assign-left,
+.sh-for-or-select {
+  color: #ffd18c;
+}
+.sh-number,
+.sh-file-descriptor,
+.sh-entity {
+  color: #ffab83;
+}
+.sh-comment,
+.sh-shebang {
+  color: #989fb4;
 }
 .commandLine pre {
   line-height: 1.5;
