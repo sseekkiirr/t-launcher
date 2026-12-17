@@ -8,7 +8,7 @@ import subprocess
 import asyncssh
 
 
-async def run(root):
+async def run(root, benchmark=None):
     host_key = asyncssh.generate_private_key('ssh-ed25519')
     keyfile = root / 'identity'
     # Let the same OpenSSH installation as the client create its native key ACL.
@@ -34,6 +34,8 @@ async def run(root):
             return username == 'runner' and key == client_public
 
     async def probe(process):
+        if benchmark:
+            return await benchmark.session(process)
         # No client-supplied command is ever passed to a system shell.
         if process.command != 'pwd' or not process.get_terminal_type():
             process.exit(1)
@@ -54,6 +56,8 @@ async def run(root):
             'Host *\n  BatchMode yes\n  StrictHostKeyChecking yes\n'
             '  IdentitiesOnly yes\n  IdentityAgent none\n  GlobalKnownHostsFile none\n'
             f'  UserKnownHostsFile "{hosts.as_posix()}"\n', encoding='utf-8')
+        if benchmark:
+            return await benchmark.measure(root, port)
         client = await asyncio.create_subprocess_exec(
             'node', 'packaging/loopback.cjs', str(root), str(port))
         try:
