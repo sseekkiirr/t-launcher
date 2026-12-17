@@ -1817,6 +1817,7 @@ class Workspace : public QWidget {
         auto last = str(db, "active");
         activate(find(projects, last).isEmpty() ? projects.first()["id"].toString() : last);
     }
+    int checkTransferView();
     int checkLayout();
     int checkGroups();
     int checkSafety();
@@ -2019,6 +2020,11 @@ class Workspace : public QWidget {
         put(projects, fixture);
         showFiles(true);
         auto browser = explorers[active];
+        if (browser->view()["two"].toBool())
+            return 36;
+        browser->findChild<QPushButton *>("dualPane")->click();
+        if (!browser->view()["two"].toBool())
+            return 37;
         browser->load(1, root + "/right");
         auto until = [&](auto ready) {
             QElapsedTimer clock;
@@ -2064,7 +2070,8 @@ class Workspace : public QWidget {
         if (str(reopened.keys, "newTab") != "F8" || accent != "#62dbc8" || syntax != "paper" ||
             str(reopened.current(), "terminalTheme") != "forest")
             return 26;
-        if (!reopened.exploring.value(active) || !reopened.explorers.contains(active))
+        if (!reopened.exploring.value(active) || !reopened.explorers.contains(active) ||
+            !reopened.explorers[active]->view()["two"].toBool())
             return 19;
         if (reopened.active != active || reopened.terminals[active]->currentWidget() == nullptr ||
             reopened.terminals[active]->tabText(reopened.terminals[active]->currentIndex()) !=
@@ -2079,3 +2086,4 @@ using ui::Workspace;
 #include "safety-check.h"
 #include "group-check.h"
 #include "layout-check.h"
+#include "transfer-view-check.h"

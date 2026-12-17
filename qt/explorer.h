@@ -203,12 +203,15 @@ class Explorer : public QWidget {
             "Columns2", "Две панели",
             [this] {
                 panes[1].container->setVisible(two->isChecked());
-                if (two->isChecked() && !panes[1].deferred && panes[1].list->directory.isEmpty())
+                auto &right = panes[1];
+                if (two->isChecked() && !right.deferred &&
+                    (right.list->directory.isEmpty() || right.address->text() == right.list->directory))
                     load(1);
             },
             "Две панели");
+        two->setObjectName("dualPane");
         two->setCheckable(true);
-        two->setChecked(saved["two"].toBool(true));
+        two->setChecked(saved["two"].toBool());
         tools->addWidget(two);
         split->setChildrenCollapsible(false);
         split->setHandleWidth(3);
@@ -238,7 +241,7 @@ class Explorer : public QWidget {
             load(1);
     }
     void refresh() {
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < (two->isChecked() ? 2 : 1); i++) {
             auto &p = panes[i];
             if (!p.deferred && !p.list->directory.isEmpty() && p.address->text() == p.list->directory)
                 load(i);

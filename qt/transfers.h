@@ -1,5 +1,6 @@
 #pragma once
 #include "file-bridge.h"
+#include <cmath>
 namespace ui {
 class JobList : public QTreeWidget {
   public:
@@ -30,6 +31,8 @@ class TransferBar : public QWidget {
     Obj queue;
     QTimer timer;
     bool dirty = false;
+    QElapsedTimer clock;
+    static constexpr qint64 windowMs = 4000;
     struct Sample {
         qint64 time;
         double bytes;
@@ -43,6 +46,50 @@ class TransferBar : public QWidget {
             ++i;
         }
         return QString::number(n, 'f', i ? 1 : 0) + " " + units[i];
+    }
+    void recordProgress(const QString &job, double done) {
+        auto &history = samples[job];
+        const auto now = clock.elapsed();
+        if (!history.isEmpty() && done < history.last().bytes)
+            history.clear();
+        while (!history.isEmpty() && now - history.first().time > windowMs)
+            history.removeFirst();
+        // A folder can emit many updates in the same millisecond.
+        if (history.isEmpty() || now - history.last().time >= 100)
+            history.append({now, done});
+    }
+    QString estimate(const QString &job, const Obj &entry, qint64 now) const {
+        auto it = samples.constFind(job);
+        if (it == samples.cend())
+            return {};
+        double done = entry["done"].toDouble(), total = entry["total"].toDouble();
+        for (const auto &sample : it.value()) {
+            auto elapsed = now - sample.time;
+            if (elapsed > windowMs)
+                continue;
+            if (elapsed < 250)
+                return "— Б/с · осталось —";
+            double rate = 1000.0 * (done - sample.bytes) / elapsed;
+            if (rate <= 0)
+                break;
+            auto eta = total > 0 ? "≈ " + QString::number(std::ceil(qMax(0., total - done) / rate),
+                                                         'f', 0) + " с"
+                                 : QString("осталось —");
+            return size(rate) + "/с · " + eta;
+        }
+        return "0 Б/с · осталось —";
+    }
+    void refreshEstimates() {
+        if (list->isHidden() || samples.isEmpty())
+            return;
+        auto now = clock.elapsed();
+        for (int i = 0; i < list->topLevelItemCount(); ++i) {
+            auto row = list->topLevelItem(i);
+            auto job = row->data(0, Qt::UserRole).toString();
+            if (!samples.contains(job))
+                continue;
+            row->setText(3, estimate(job, jobs.value(job), now));
+        }
     }
     static QString status(QString phase) {
         static const QHash<QString, QString> labels{
@@ -100,8 +147,6 @@ class TransferBar : public QWidget {
         list->setItemWidget(row, 4, wrap);
     }
     void redraw() {
-        if (list->dragging || QApplication::mouseButtons() != Qt::NoButton)
-            return;
         dirty = false;
         auto order = queue["order"].toVariant().toStringList();
         bool paused = queue["paused"].toBool();
@@ -145,18 +190,9 @@ class TransferBar : public QWidget {
                 bar->setFormat(status(phase) + " %p%");
                 list->setItemWidget(row, 1, bar);
             }
-            if (phase == "copying") {
-                auto &s = samples[job];
-                auto now = QDateTime::currentMSecsSinceEpoch();
-                while (!s.isEmpty() && now - s.first().time > 4000)
-                    s.removeFirst();
-                if (!s.isEmpty() && now - s.first().time >= 250) {
-                    double rate = 1000 * (done - s.first().bytes) / (now - s.first().time);
-                    if (rate > 0)
-                        row->setText(3, size(rate) + "/с · ≈ " +
-                                            QString::number(qCeil((total - done) / rate)) + " с");
-                }
-            } else
+            if (phase == "copying")
+                row->setText(3, estimate(job, entry, clock.elapsed()));
+            else
                 row->setText(3, str(entry, "reason").isEmpty() ? str(entry, "route")
                                                                : str(entry, "reason"));
             controls(row, job, phase, order);
@@ -219,6 +255,7 @@ class TransferBar : public QWidget {
             [this] { service->call("configureQueue", {"run"}); }, "Восстановить");
         tools->addWidget(resume);
         resume->hide();
+        list->setObjectName("transferList");
         list->setHeaderLabels({"Файл", "Состояние", "Объём", "Скорость и время", "Управление"});
         list->header()->setStretchLastSection(false);
         list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -258,7 +295,7 @@ class TransferBar : public QWidget {
             for (auto it = data.begin(); it != data.end(); ++it)
                 entry[it.key()] = it.value();
             if (phase == "copying")
-                samples[key].append({QDateTime::currentMSecsSinceEpoch(), data["done"].toDouble()});
+                recordProgress(key, entry["done"].toDouble());
             else
                 samples.remove(key);
             if (phase == "complete" || phase == "cancelled" || phase == "failed") {
@@ -272,9 +309,12 @@ class TransferBar : public QWidget {
                     restored = true;
             resume->setVisible(restored);
         };
+        clock.start();
         connect(&timer, &QTimer::timeout, this, [this] {
-            if (dirty)
+            if (dirty && !list->dragging && QApplication::mouseButtons() == Qt::NoButton)
                 redraw();
+            else
+                refreshEstimates();
         });
         timer.start(220);
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
