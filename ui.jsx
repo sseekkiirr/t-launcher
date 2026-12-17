@@ -1178,7 +1178,7 @@ function Workspace({
                     <Pencil />
                   </button>
                 </div>
-                {c.desc && <p>{c.desc}</p>}
+                {(!large || c.desc) && <p>{c.desc}</p>}
                 <div className="row commandLine">
                   <pre>
                     <CommandCode text={c.code} />

@@ -82,6 +82,47 @@ inline QString html(QString text) {
            text.mid(pos).toHtmlEscaped() + "</span>";
 }
 
+class CardText : public QWidget {
+    QString value;
+    bool compact;
+    QTextDocument doc;
+    void resizeEvent(QResizeEvent *) override {
+        doc.setDefaultFont(font());
+        doc.setTextWidth(qMax(1, width()));
+        setFixedHeight(compact ? fontMetrics().height() : qCeil(doc.size().height()));
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        if (!compact) {
+            QAbstractTextDocumentLayout::PaintContext ctx;
+            ctx.palette.setColor(QPalette::Text, palette().windowText().color());
+            doc.documentLayout()->draw(&painter, ctx);
+            return;
+        }
+        painter.setPen(QColor("#959eb0"));
+        painter.drawText(rect(), Qt::AlignVCenter | Qt::TextSingleLine, value);
+        if (fontMetrics().horizontalAdvance(value) > width()) {
+            QLinearGradient fade(qMax(0, width()-46), 0, width(), 0);
+            fade.setColorAt(0, QColor(36,39,47,0));
+            fade.setColorAt(1, QColor("#24272f"));
+            painter.fillRect(rect(), fade);
+        }
+    }
+  public:
+    CardText(QString text, bool title, bool clip) : value(text.simplified()), compact(clip) {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        auto f = font();
+        f.setBold(title);
+        f.setPixelSize(title ? 14 : 13);
+        setFont(f);
+        setAccessibleName(text);
+        doc.setDocumentMargin(0);
+        doc.setDefaultFont(f);
+        doc.setPlainText(text);
+        setFixedHeight(fontMetrics().height());
+    }
+};
+
 // No child scroll area. The enclosing command grid owns all scrolling.
 class Preview : public QWidget {
     QString source;

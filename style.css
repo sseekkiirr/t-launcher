@@ -1288,7 +1288,18 @@ article.expandedCard {
   border-radius: 50%;
 }
 article:not(.expandedCard) {
-  align-self: start;
+  align-self: stretch;
+}
+article:not(.expandedCard) p {
+  flex: none;
+  height: 1lh;
+  margin-top: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(to right, black calc(100% - 46px), transparent);
+}
+article:not(.expandedCard) .commandLine {
+  margin-top: 0;
 }
 article:not(.expandedCard) .commandLine pre {
   overflow: hidden;

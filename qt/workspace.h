@@ -730,10 +730,7 @@ class Workspace : public QWidget {
         badge->setAlignment(Qt::AlignCenter);
         badge->setFixedSize(31, 31);
         top->addWidget(badge);
-        auto title = label(str(c, "name"), "title");
-        title->setStyleSheet("font-weight:bold;");
-        title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        title->setToolTip(title->text());
+        auto title = new CardText(str(c, "name"), true, false);
         top->addWidget(title, 1);
         if (str(c, "pid").isEmpty()) {
             auto global = label("");
@@ -753,12 +750,9 @@ class Workspace : public QWidget {
                                   });
                               }));
         top->addWidget(button("Pencil", "Редактировать", [=] { edit("cards", c); }));
-        if (!str(c, "desc").isEmpty()) {
-            auto desc = label(str(c, "desc"), "muted");
-            desc->setWordWrap(true);
-            layout->addWidget(desc);
-        }
         layout->addStretch();
+        if (!large || !str(c, "desc").isEmpty())
+            layout->addWidget(new CardText(str(c, "desc"), false, !large));
         auto line = new QFrame;
         line->setObjectName("code");
         auto actions = new QHBoxLayout(line);
@@ -950,7 +944,7 @@ class Workspace : public QWidget {
                 }
                 grid->addWidget(card(c), r++, 0, 1, columns);
             } else {
-                grid->addWidget(card(c), r, col++, Qt::AlignTop);
+                grid->addWidget(card(c), r, col++);
                 if (col == columns) {
                     ++r;
                     col = 0;
@@ -1181,12 +1175,21 @@ class Workspace : public QWidget {
         item["groupId"] = uid;
         item["group"] = "Build";
         item["code"] = QString("cd /home/sekir/docker/") + QString(400, 'x') + "\nline2\nline3\nline4";
+        item["desc"] = QString("Проверить рабочую папку и подготовить окружение перед запуском команды");
         cards[0] = item;
+        auto second = cards.at(1).toObject();
+        second.remove("desc");
+        second["name"] = "Показать содержимое рабочей папки проекта";
+        cards[1] = second;
         refresh();
         pump();
         auto first = scroll->widget()->findChild<QFrame *>("card");
         if (!first || first->property("tint").toString() != "#ff99bd")
             return 3;
+        auto rowCards = scroll->widget()->findChildren<QFrame *>("card");
+        if (columns > 1 && (first->height() != rowCards[1]->height() ||
+            first->findChild<QFrame *>("code")->y() != rowCards[1]->findChild<QFrame *>("code")->y()))
+            return 13;
         auto shot = qEnvironmentVariable("TL_SHOT");
         if (!shot.isEmpty())
             grab().save(shot + ".compact.png");
