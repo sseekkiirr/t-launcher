@@ -1,0 +1,78 @@
+// Compiled only in the CI test target. Exercise the widget's real keyboard path.
+static int check(Terminal &term, QApplication &app) {
+    QTemporaryDir tmp;
+    if(!tmp.isValid()) return 1;
+    QElapsedTimer clock;
+    auto wait=[&](QString needle,bool present=true){
+        clock.restart();
+        do {
+            app.processEvents();
+            if(term.text().contains(needle,Qt::CaseInsensitive)==present) return;
+            QThread::msleep(20);
+        } while(clock.elapsed()<12000);
+        qCritical().noquote()<<"::error::Expected"<<needle<<present<<term.text().simplified().left(650)<<term.text().simplified().right(250);
+        throw 1;
+    };
+    auto key=[&](int k,QString text={},bool ctrl=false){
+#ifdef Q_OS_MACOS
+        auto control=Qt::MetaModifier;
+#else
+        auto control=Qt::ControlModifier;
+#endif
+        QKeyEvent e(QEvent::KeyPress,k,ctrl?control:Qt::NoModifier,text);
+        app.sendEvent(&term,&e);
+    };
+    auto type=[&](QString s){ for(auto c:s) key(c.toUpper().unicode(),QString(c)); };
+    auto line=[&](QString s){ type(s); key(Qt::Key_Return); };
+    try {
+        term.grid(88,24);
+#ifdef Q_OS_WIN
+        wait("PS ");
+        line("Write-Output (123*456)");
+        wait("56088");
+        line("$Host.UI.RawUI.WindowSize");
+        wait("88");
+        line("wsl.exe -d tl-test --exec /bin/sh -i");
+        wait("# ");
+        line("export TERM=xterm-256color; cd /tmp");
+#else
+        line("cd '"+tmp.path()+"'");
+#endif
+        line("stty size");
+        wait("24 88");
+        line("vim -Nu NONE -n tl-vim");
+        wait("[New");
+        type("iQtVim");
+        wait("QtVim");
+        term.grid(104,28);
+        wait("INSERT");
+        key(Qt::Key_Escape);
+        line(":wq");
+        wait("INSERT",false);
+        line("wc -c < tl-vim; grep -q '^QtVim$' tl-vim && echo VIM''SAVED");
+        wait("VIMSAVED");
+        line("nano -I tl-nano");
+        wait("GNU nano");
+        type("QtNano");
+        wait("QtNano");
+        term.grid(92,26);
+        wait("Write Out");
+        key(Qt::Key_O,{},true);
+        wait("File Name");
+        key(Qt::Key_Return);
+        wait("Wrote");
+        key(Qt::Key_X,{},true);
+        line("grep -q '^QtNano$' tl-nano && echo NANO''SAVED");
+        wait("NANOSAVED");
+        line("htop");
+        wait("F10");
+        term.grid(110,30);
+        wait("Quit");
+        type("q");
+        wait("F10",false);
+        line("stty size");
+        wait("30 110");
+        qInfo()<<"Local shell, Vim, nano, htop and PTY resize passed";
+        return 0;
+    } catch(int) { return 1; }
+}

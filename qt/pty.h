@@ -1,0 +1,128 @@
+#pragma once
+#include <QtCore>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#ifdef Q_OS_MACOS
+#include <util.h>
+#else
+#include <pty.h>
+#endif
+#endif
+
+class Pty {
+#ifdef Q_OS_WIN
+    HPCON console{};
+    HANDLE input{}, output{}, child{};
+    static QString quote(QString value) {
+        QString result = "\"";
+        int slashes = 0;
+        for (QChar c : value) {
+            if (c == '\\') { ++slashes; continue; }
+            result += QString(c == '"' ? slashes*2+1 : slashes, '\\') + c;
+            slashes = 0;
+        }
+        return result + QString(slashes*2, '\\') + '"';
+    }
+#else
+    int fd = -1;
+    pid_t child = -1;
+#endif
+public:
+    void start(QStringList args, short cols, short rows) {
+#ifdef Q_OS_WIN
+        HANDLE reader, writer;
+        if (!CreatePipe(&reader,&input,nullptr,0) || !CreatePipe(&output,&writer,nullptr,0))
+            qFatal("CreatePipe failed");
+        HRESULT hr = CreatePseudoConsole({cols,rows},reader,writer,0,&console);
+        CloseHandle(reader);
+        CloseHandle(writer);
+        if (FAILED(hr)) qFatal("ConPTY failed: %lx",long(hr));
+        STARTUPINFOEXW si{};
+        si.StartupInfo.cb = sizeof(si);
+        SIZE_T bytes = 0;
+        InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
+        QByteArray memory(bytes,0);
+        si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(memory.data());
+        if (!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&bytes) ||
+            !UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                                      console,sizeof(console),nullptr,nullptr)) qFatal("ConPTY attributes");
+        PROCESS_INFORMATION pi{};
+        auto exe = QDir::toNativeSeparators(QStandardPaths::findExecutable(args.first())).toStdWString();
+        for (auto &arg : args) arg = quote(arg);
+        auto command = args.join(' ').toStdWString();
+        if (exe.empty() || !CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,
+                  EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&si.StartupInfo,&pi))
+            qFatal("Cannot start terminal process: %lu",GetLastError());
+        DeleteProcThreadAttributeList(si.lpAttributeList);
+        CloseHandle(pi.hThread);
+        child = pi.hProcess;
+#else
+        qputenv("TERM","xterm-256color");
+        QList<QByteArray> strings;
+        for (const auto &arg : args) strings << arg.toUtf8();
+        std::vector<char*> argv;
+        for (auto &s : strings) argv.push_back(s.data());
+        argv.push_back(nullptr);
+        winsize size{ushort(rows),ushort(cols),0,0};
+        child = forkpty(&fd,nullptr,nullptr,&size);
+        if (!child) {
+            execvp(argv[0],argv.data());
+            _exit(127);
+        }
+        if (child < 0 || fcntl(fd,F_SETFL,O_NONBLOCK)<0) qFatal("forkpty failed");
+#endif
+    }
+    void resize(short cols, short rows) {
+#ifdef Q_OS_WIN
+        if (console) ResizePseudoConsole(console,{cols,rows});
+#else
+        winsize size{ushort(rows),ushort(cols),0,0};
+        if (fd>=0) ioctl(fd,TIOCSWINSZ,&size);
+#endif
+    }
+    QByteArray readData() {
+        char data[16384];
+#ifdef Q_OS_WIN
+        DWORD n = 0;
+        if (!PeekNamedPipe(output,nullptr,0,nullptr,&n,nullptr) || !n ||
+            !ReadFile(output,data,sizeof(data),&n,nullptr)) return {};
+#else
+        auto n = ::read(fd,data,sizeof(data));
+#endif
+        return n>0 ? QByteArray(data,n) : QByteArray();
+    }
+    QByteArray pending;
+    void flush() {
+        if (pending.isEmpty()) return;
+#ifdef Q_OS_WIN
+        DWORD n = 0;
+        if (!WriteFile(input,pending.constData(),qMin(512,int(pending.size())),&n,nullptr)) return;
+#else
+        auto n = ::write(fd,pending.constData(),pending.size());
+#endif
+        if (n>0) pending.remove(0,n);
+    }
+    bool finished() {
+#ifdef Q_OS_WIN
+        return WaitForSingleObject(child,0)==WAIT_OBJECT_0;
+#else
+        if (child>0 && waitpid(child,nullptr,WNOHANG)==child) child=-1;
+        return child<0;
+#endif
+    }
+    ~Pty() {
+#ifdef Q_OS_WIN
+        CloseHandle(input);
+        CloseHandle(output);
+        if(console) ClosePseudoConsole(console);
+        CloseHandle(child);
+#else
+        if (fd>=0) close(fd);
+        if (child>0 && !finished()) kill(child,SIGHUP);
+#endif
+    }
+};

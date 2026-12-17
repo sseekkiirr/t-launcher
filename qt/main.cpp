@@ -1,107 +1,213 @@
 #include <QtWidgets>
+#include "pty.h"
+#include <vterm.h>
 
-class Terminal : public QPlainTextEdit {
-    QProcess ssh;
-    QStringDecoder decode{QStringDecoder::Utf8};
-    QString escape;
-    bool carriage = false;
-    QTextCharFormat format;
+class Terminal : public QWidget {
+    Pty pty;
+    VTerm *vt;
+    VTermScreen *screen;
+    VTermScreenCallbacks callbacks{};
+    bool cursor = true, alt = false;
+    int mouse = 0, offset = 0;
+    QList<QList<VTermScreenCell>> history;
+    int cw, ch;
+    QTimer timer;
 
-    void display(const QByteArray &bytes) {
-        QTextCursor cursor(document());
-        cursor.movePosition(QTextCursor::End);
-        const QString text = decode(bytes);
-        for (QChar ch : text) {
-            if (!escape.isEmpty()) {
-                escape += ch;
-                if (escape.size() == 2 && ch == '[') continue;
-                if (escape.size() < 64 && ch.unicode() < 64) continue;
-                if (ch == 'm') {
-                    static const char *colors[] = {"#657180","#ff7979","#69da99","#f4ce70",
-                        "#77acff","#d0a2ff","#61dfea","#f4f6ff"};
-                    for (auto s : escape.mid(2, escape.size()-3).split(';')) {
-                        int n = s.toInt();
-                        if (!n || n == 39) format.clearForeground();
-                        if (n >= 30 && n <= 37) format.setForeground(QColor(colors[n-30]));
-                    }
-                } else if (escape == "\033[2J") {
-                    clear();
-                    cursor = QTextCursor(document());
-                }
-                escape.clear();
-            } else if (ch == '\033') escape = ch;
-            else if (ch == '\r') carriage = true;
-            else {
-                if (carriage && ch != '\n') {
-                    cursor.movePosition(QTextCursor::StartOfBlock, QTextCursor::KeepAnchor);
-                    cursor.removeSelectedText();
-                }
-                carriage = false;
-                if (ch == '\b') cursor.deletePreviousChar();
-                else if (ch == '\n' || ch == '\t' || ch.unicode() >= 32)
-                    cursor.insertText(QString(ch), format);
-            }
+    QColor color(VTermColor c) const {
+        if (VTERM_COLOR_IS_DEFAULT_FG(&c)) return QColor("#dee8f5");
+        if (VTERM_COLOR_IS_DEFAULT_BG(&c)) return QColor("#10151d");
+        vterm_screen_convert_color_to_rgb(screen,&c);
+        return QColor(c.rgb.red,c.rgb.green,c.rgb.blue);
+    }
+    VTermScreenCell cell(int r,int c) const {
+        VTermScreenCell result{};
+        r -= offset;
+        if (r<0) return history.at(history.size()+r).value(c);
+        vterm_screen_get_cell(screen,{r,c},&result);
+        return result;
+    }
+    static QString glyph(const VTermScreenCell &a) {
+        QString s;
+        for (char32_t u : a.chars) {
+            if (!u || u>0x10ffff) break;
+            s += QString::fromUcs4(&u,1);
         }
-        verticalScrollBar()->setValue(verticalScrollBar()->maximum());
+        return s;
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.fillRect(rect(),QColor("#10151d"));
+        for (int r=0;r<rows;r++) for (int c=0;c<cols;c++) {
+            auto a = cell(r,c);
+            if (a.chars[0]==UINT32_MAX) continue;
+            auto fg=color(a.fg), bg=color(a.bg);
+            if (a.attrs.reverse) std::swap(fg,bg);
+            QRect box(c*cw,r*ch,cw*qMax(1,int(a.width)),ch);
+            p.fillRect(box,bg);
+            if (!a.chars[0] || a.attrs.conceal) continue;
+            QFont f=font();
+            f.setBold(a.attrs.bold);
+            f.setItalic(a.attrs.italic);
+            f.setUnderline(a.attrs.underline);
+            f.setStrikeOut(a.attrs.strike);
+            p.setFont(f);
+            p.setPen(fg);
+            p.drawText(box,Qt::AlignCenter,glyph(a));
+        }
+        if (cursor && !offset) {
+            VTermPos pos;
+            vterm_state_get_cursorpos(vterm_obtain_state(vt),&pos);
+            p.fillRect(pos.col*cw,pos.row*ch,cw,ch,QColor(110,210,255,130));
+        }
+    }
+    void resizeEvent(QResizeEvent *) override {
+        cols=qMax(2,width()/cw);
+        rows=qMax(2,height()/ch);
+        offset=0;
+        vterm_set_size(vt,rows,cols);
+        pty.resize(cols,rows);
+        update();
+    }
+    bool event(QEvent *e) override {
+        if(e->type()==QEvent::KeyPress) {
+            keyPressEvent(static_cast<QKeyEvent*>(e));
+            return true;
+        }
+        return QWidget::event(e);
     }
     void keyPressEvent(QKeyEvent *e) override {
-        if (e->matches(QKeySequence::Copy) && textCursor().hasSelection()) return copy();
-        if (e->matches(QKeySequence::Paste)) {
-            ssh.write(QApplication::clipboard()->text().toUtf8());
+        offset=0;
+        update();
+        if (e->matches(QKeySequence::Paste) || e->keyCombination().toCombined()==(Qt::CTRL|Qt::SHIFT|Qt::Key_V).toCombined()) {
+            vterm_keyboard_start_paste(vt);
+            pty.pending += QApplication::clipboard()->text().replace('\n','\r').toUtf8();
+            vterm_keyboard_end_paste(vt);
             return;
         }
-        static const QMap<int,QByteArray> keys = {
-            {Qt::Key_Up,"\033[A"}, {Qt::Key_Down,"\033[B"}, {Qt::Key_Right,"\033[C"},
-            {Qt::Key_Left,"\033[D"}, {Qt::Key_Backspace,"\177"}, {Qt::Key_Tab,"\t"},
-            {Qt::Key_Return,"\r"}, {Qt::Key_Enter,"\r"}, {Qt::Key_Escape,"\033"}};
-        ssh.write(keys.value(e->key(), e->text().toUtf8()));
+        static const QMap<int,VTermKey> keys = {
+            {Qt::Key_Up,VTERM_KEY_UP},{Qt::Key_Down,VTERM_KEY_DOWN},
+            {Qt::Key_Left,VTERM_KEY_LEFT},{Qt::Key_Right,VTERM_KEY_RIGHT},
+            {Qt::Key_Return,VTERM_KEY_ENTER},{Qt::Key_Enter,VTERM_KEY_ENTER},
+            {Qt::Key_Backspace,VTERM_KEY_BACKSPACE},{Qt::Key_Tab,VTERM_KEY_TAB},
+            {Qt::Key_Backtab,VTERM_KEY_TAB},{Qt::Key_Escape,VTERM_KEY_ESCAPE},
+            {Qt::Key_Home,VTERM_KEY_HOME},{Qt::Key_End,VTERM_KEY_END},
+            {Qt::Key_Insert,VTERM_KEY_INS},{Qt::Key_Delete,VTERM_KEY_DEL},
+            {Qt::Key_PageUp,VTERM_KEY_PAGEUP},{Qt::Key_PageDown,VTERM_KEY_PAGEDOWN}};
+        auto mods=e->modifiers();
+#ifdef Q_OS_MACOS
+        bool ctrl=mods.testFlag(Qt::MetaModifier);
+#else
+        bool ctrl=mods.testFlag(Qt::ControlModifier);
+#endif
+        auto mod=VTermModifier((ctrl?4:0)|(mods.testFlag(Qt::AltModifier)?2:0));
+        int k=e->key();
+        auto key=keys.value(k,VTERM_KEY_NONE);
+        if (k>=Qt::Key_F1 && k<=Qt::Key_F35) key=VTermKey(VTERM_KEY_FUNCTION_0+k-Qt::Key_F1+1);
+        if (key!=VTERM_KEY_NONE)
+            vterm_keyboard_key(vt,key,VTermModifier(mod|(mods.testFlag(Qt::ShiftModifier)?1:0)));
+        else if(ctrl && k>=Qt::Key_A && k<=Qt::Key_Z)
+            vterm_keyboard_unichar(vt,k+32,mod);
+        else for(auto u:e->text().toUcs4()) vterm_keyboard_unichar(vt,u,mod);
+    }
+    void mousePressEvent(QMouseEvent *e) override {
+        if(!mouse) return;
+        vterm_mouse_move(vt,e->pos().y()/ch,e->pos().x()/cw,VTERM_MOD_NONE);
+        vterm_mouse_button(vt,e->button()==Qt::LeftButton?1:3,e->type()==QEvent::MouseButtonPress,VTERM_MOD_NONE);
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override { mousePressEvent(e); }
+    void wheelEvent(QWheelEvent *e) override {
+        int d=e->angleDelta().y()>0?1:-1;
+        if(mouse) vterm_mouse_button(vt,d>0?4:5,true,VTERM_MOD_NONE);
+        else if(!alt) offset=qBound(0,offset+3*d,int(history.size()));
+        update();
     }
 public:
+    int rows=30,cols=100;
+    QString text() const {
+        QByteArray bytes(rows*cols*24+rows,0);
+        auto n=vterm_screen_get_text(screen,bytes.data(),bytes.size(),{0,rows,0,cols});
+        return QString::fromUtf8(bytes.constData(),qMin(qsizetype(n),bytes.size()));
+    }
+    void grid(int w,int h) { resize(w*cw,h*ch); }
+    void send(QByteArray s) { pty.pending+=s; }
     Terminal(QStringList args) {
-        setWindowTitle("t-launcher  /  SSH  ·  " + args.last());
-        setReadOnly(true);
-        setMaximumBlockCount(5000);
+        setWindowTitle("t-launcher · "+args.first());
         setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        setStyleSheet("background:#10151d;color:#dee8f5;padding:12px;border:none");
-        resize(960,600);
-        ssh.setProcessChannelMode(QProcess::MergedChannels);
-        connect(&ssh, &QProcess::readyReadStandardOutput, this, [this] {
-            auto data = ssh.readAllStandardOutput();
-            if (qEnvironmentVariableIsSet("TL_PROBE")) qInfo() << data.left(120);
-            display(data);
-        });
-        connect(&ssh, &QProcess::errorOccurred, this, [this] {
-            display(ssh.errorString().toUtf8());
-        });
-        connect(&ssh, &QProcess::finished, this, [this](int code) {
-            display("\n[SSH exit " + QByteArray::number(code) + "]");
-        });
-        auto env = QProcessEnvironment::systemEnvironment();
-        env.insert("TERM", "xterm");
-        ssh.setProcessEnvironment(env);
-        ssh.start("ssh", QStringList{"-tt","-o","BatchMode=yes"} + args);
-    }
-    ~Terminal() override {
-        ssh.kill();
-        ssh.waitForFinished(2000);
-    }
-    void probe() {
-        auto timer = new QTimer(this);
-        connect(timer, &QTimer::timeout, this, [this,timer] {
-            if (toPlainText().contains("READY-SSH")) {
-                timer->stop();
-                ssh.write("pwd\n");
+        cw=qMax(1,fontMetrics().horizontalAdvance('M'));
+        ch=fontMetrics().height();
+        setMinimumSize(20*cw,5*ch);
+        vt=vterm_new(rows,cols);
+        vterm_set_utf8(vt,1);
+        screen=vterm_obtain_screen(vt);
+        vterm_screen_enable_altscreen(screen,1);
+        callbacks.settermprop=[](VTermProp p,VTermValue *v,void *ctx){
+            auto t=static_cast<Terminal*>(ctx);
+            if(p==VTERM_PROP_CURSORVISIBLE) t->cursor=v->boolean;
+            if(p==VTERM_PROP_ALTSCREEN) { t->alt=v->boolean; t->offset=0; }
+            if(p==VTERM_PROP_MOUSE) t->mouse=v->number;
+            return 1;
+        };
+        callbacks.sb_pushline=[](int n,const VTermScreenCell *line,void *ctx){
+            auto &h=static_cast<Terminal*>(ctx)->history;
+            h.append(QList<VTermScreenCell>(line,line+n));
+            if(h.size()>5000) h.removeFirst();
+            return 1;
+        };
+        callbacks.sb_clear=[](void *ctx){
+            auto t=static_cast<Terminal*>(ctx);
+            t->history.clear();
+            t->offset=0;
+            return 1;
+        };
+        vterm_screen_set_callbacks(screen,&callbacks,this);
+        vterm_output_set_callback(vt,[](const char *data,size_t n,void *ctx){
+            static_cast<Terminal*>(ctx)->pty.pending.append(data,n);
+        },this);
+        vterm_screen_reset(screen,1);
+        grid(cols,rows);
+        pty.start(args,cols,rows);
+        connect(&timer,&QTimer::timeout,this,[this]{
+            for(int i=0;i<8;i++){
+                auto data=pty.readData();
+                if(data.isEmpty()) break;
+                vterm_input_write(vt,data.constData(),data.size());
+                vterm_screen_flush_damage(screen);
+                update();
             }
+            pty.flush();
+            if(pty.finished()) { timer.stop(); close(); }
         });
-        timer->start(25);
+        timer.start(12);
     }
+    ~Terminal() override { vterm_free(vt); }
 };
-int main(int argc, char **argv) {
+
+#ifdef TL_CHECK
+#include "check.h"
+#endif
+int main(int argc,char **argv) {
     QApplication app(argc,argv);
-    auto args = app.arguments().mid(1);
-    if (args.isEmpty()) return 2;
-    Terminal terminal(args);
-    terminal.show();
-    if (qEnvironmentVariableIsSet("TL_PROBE")) terminal.probe();
+    auto args=app.arguments().mid(1);
+    if(args.isEmpty()) {
+#ifdef Q_OS_WIN
+        args={"powershell.exe","-NoLogo"};
+#else
+        args={qEnvironmentVariable("SHELL","/bin/sh"),"-l"};
+#endif
+    } else if(args.first()=="--exec") args.removeFirst();
+    else args=QStringList{"ssh","-tt","-o","BatchMode=yes"}+args;
+    if(args.isEmpty()) return 2;
+    Terminal term(args);
+    term.show();
+#ifdef TL_CHECK
+    return check(term,app);
+#endif
+    QTimer probe;
+    if(qEnvironmentVariableIsSet("TL_PROBE")) {
+        QObject::connect(&probe,&QTimer::timeout,[&]{
+            if(term.text().contains("READY-SSH")) { probe.stop(); term.send("pwd\r"); }
+        });
+        probe.start(30);
+    }
     return app.exec();
 }
