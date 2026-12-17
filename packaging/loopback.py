@@ -3,6 +3,7 @@ import asyncio
 import os
 from pathlib import Path
 import tempfile
+import subprocess
 
 import asyncssh
 
@@ -13,7 +14,16 @@ async def run(root):
     client_public = client_key.convert_to_public()
     keyfile = root / 'identity'
     keyfile.write_bytes(client_key.export_private_key('openssh'))
-    keyfile.chmod(0o600)
+    if os.name == 'nt':
+        # Windows OpenSSH checks the ACL rather than POSIX mode bits.
+        sid = subprocess.check_output(
+            ['powershell.exe', '-NoProfile', '-Command',
+             '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
+            text=True).strip()
+        subprocess.run(['icacls', str(keyfile), '/inheritance:r',
+                        '/grant:r', f'*{sid}:(F)'], check=True)
+    else:
+        keyfile.chmod(0o600)
     jail = root / 'sftp'
     jail.mkdir()
 
