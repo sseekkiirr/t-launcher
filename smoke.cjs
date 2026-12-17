@@ -314,13 +314,15 @@ app.on("browser-window-created", (_, win) => {
       );
       await settle();
       win.setSize(960, 720);
-      await settle();
-      if (
-        !(await wc.executeJavaScript(
-          'document.querySelector("main:not([hidden])").clientWidth>=680 && document.querySelector("main:not([hidden]) .commandResults").clientWidth>=290',
-        ))
-      )
-        throw Error("Sidebars overflow narrow window");
+      for (let attempt = 0; ; attempt++) {
+        await settle();
+        const [viewport, main, results] = await wc.executeJavaScript(
+          '[innerWidth, document.querySelector("main:not([hidden])").clientWidth, document.querySelector("main:not([hidden]) .commandResults").clientWidth]',
+        );
+        if (viewport === 960 && main >= 680 && results >= 290) break;
+        if (attempt >= 8)
+          throw Error("Sidebars overflow narrow window " + [viewport, main, results]);
+      }
       win.setSize(...size);
       await settle();
       await wc.executeJavaScript(
@@ -370,7 +372,7 @@ app.on("browser-window-created", (_, win) => {
         await press('KeyB',true)
         await press('Comma')
         const dialog=document.querySelector('dialog.shortcutDialog[open]')
-        if(!dialog||dialog.querySelectorAll('[data-shortcut]').length!==11)throw Error('Missing shortcut editor')
+        if(!dialog||dialog.querySelectorAll('[data-shortcut]').length!==13+dialog.querySelectorAll('[data-shortcut^="project:"]').length)throw Error('Missing shortcut editor')
         const record=dialog.querySelector('[data-shortcut=projects]')
         record.focus()
         record.click()
@@ -383,8 +385,26 @@ app.on("browser-window-created", (_, win) => {
         rebind.click()
         await tick()
         await press('Digit9')
+        const direct=dialog.querySelector('[data-shortcut^="project:"]')
+        direct.focus()
+        direct.click()
+        await tick()
+        await press('Digit9')
+        if(!dialog.querySelector('[role=alert]'))throw Error('Project shortcut conflict')
+        await press('Digit7')
         dialog.querySelector('.primary').click()
         await tick()
+        const project=()=>document.querySelector('aside button.on')
+        const first=project()
+        if(!first.title.endsWith('7'))throw Error('Project tooltip')
+        await press('BracketLeft',true)
+        if(project()===first)throw Error('Previous project')
+        await press('BracketRight',true)
+        if(project()!==first)throw Error('Next project')
+        await press('BracketRight',true)
+        if(project()===first)throw Error('Project cycle')
+        await press('Digit7')
+        if(project()!==first)throw Error('Direct project shortcut')
         await press('Digit2')
         if(!active('.explorer').hidden)throw Error("Old shortcut still active")
         await press('Digit9')

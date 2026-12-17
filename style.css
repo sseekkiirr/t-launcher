@@ -1000,6 +1000,12 @@ aside .caption button {
   padding: 9px 0;
   font-size: 13px;
 }
+.shortcutRow .grow {
+  overflow-wrap: anywhere;
+}
+.shortcutRow button {
+  flex-shrink: 0;
+}
 .shortcutRow button:last-child {
   padding: 5px;
 }

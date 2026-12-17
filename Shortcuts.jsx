@@ -4,7 +4,9 @@ import { Keyboard, RotateCcw, X } from "lucide-react";
 const mac = navigator.platform.startsWith("Mac");
 const primary = mac ? "Meta" : "Control";
 const storage = "appShortcuts";
-const labels = {
+const commonLabels = {
+  previousProject: "Предыдущий проект",
+  nextProject: "Следующий проект",
   projects: "Показать или скрыть проекты",
   commands: "Показать или скрыть группы команд",
   collapse: "Свернуть терминал до вкладок",
@@ -18,6 +20,8 @@ const labels = {
   settings: "Открыть настройки приложения",
 };
 const defaults = {
+  previousProject: primary + "+Shift+BracketLeft",
+  nextProject: primary + "+Shift+BracketRight",
   projects: primary + "+KeyB",
   commands: primary + "+Shift+KeyB",
   collapse: primary + "+KeyJ",
@@ -72,33 +76,61 @@ function format(binding) {
 function chord(e) {
   return [...modifiers.filter((m) => e.getModifierState(m)), e.code].join("+");
 }
-function read() {
+function read(labels) {
   try {
     const saved = JSON.parse(localStorage.getItem(storage)) || {};
     const assigned = new Set(Object.values(saved));
     return Object.fromEntries(
-      Object.entries(defaults).map(([key, binding]) => [
-        key,
-        typeof saved[key] === "string"
-          ? saved[key]
-          : assigned.has(binding)
-            ? ""
-            : binding,
-      ]),
+      Object.keys(labels).map((key) => {
+        const binding = defaults[key] || "";
+        return [
+          key,
+          typeof saved[key] === "string"
+            ? saved[key]
+            : assigned.has(binding)
+              ? ""
+              : binding,
+        ];
+      }),
     );
   } catch {
     return defaults;
   }
 }
 const Context = React.createContext(null);
-export function ShortcutProvider({ children }) {
-  const [bindings, set] = useState(read);
+export function ShortcutProvider({ children, projects, current, activate }) {
+  const labels = { ...commonLabels };
+  const projectActions = {};
+  const index = projects.findIndex((p) => p.id === current);
+  for (const p of projects) {
+    const key = "project:" + p.id;
+    labels[key] = p.path;
+    projectActions[key] = () => activate(p.id);
+  }
+  function cycle(step) {
+    activate(projects[(index + step + projects.length) % projects.length].id);
+  }
+  projectActions.previousProject = () => cycle(-1);
+  projectActions.nextProject = () => cycle(1);
+  const [bindings, set] = useState(() => read(labels));
+  useLayoutEffect(() => {
+    const remaining = Object.entries(bindings).filter(([key]) =>
+      Object.hasOwn(labels, key),
+    );
+    if (remaining.length === Object.keys(bindings).length) return;
+    const next = Object.fromEntries(remaining);
+    localStorage.setItem(storage, JSON.stringify(next));
+    set(next);
+  }, [projects, bindings]);
   const [open, show] = useState(false);
   return (
-    <Context.Provider value={{ bindings, settings: () => show(true) }}>
+    <Context.Provider
+      value={{ bindings, projectActions, settings: () => show(true) }}
+    >
       {children}
       {open && (
         <ShortcutSettings
+          labels={labels}
           initial={bindings}
           close={() => show(false)}
           save={(next) => {
@@ -118,19 +150,21 @@ export function useShortcutTitle() {
 }
 
 export function useWorkspaceShortcuts(active, actions) {
-  const { bindings, settings } = useContext(Context);
+  const { bindings, settings, projectActions } = useContext(Context);
   useLayoutEffect(() => {
     if (!active) return;
     const handle = (e) => {
       if (
+        !e.code ||
         e.isComposing ||
         e.defaultPrevented ||
         document.querySelector("dialog[open], .back")
       )
         return;
       const combo = chord(e);
-      const key = Object.keys(labels).find((k) => bindings[k] === combo);
-      const action = key === "settings" ? settings : actions[key];
+      const key = Object.keys(bindings).find((k) => bindings[k] === combo);
+      const action =
+        key === "settings" ? settings : actions[key] || projectActions[key];
       if (!action) return;
       e.preventDefault();
       e.stopPropagation();
@@ -138,11 +172,11 @@ export function useWorkspaceShortcuts(active, actions) {
     };
     window.addEventListener("keydown", handle, true);
     return () => window.removeEventListener("keydown", handle, true);
-  }, [active, actions, bindings, settings]);
+  }, [active, actions, bindings, settings, projectActions]);
   return settings;
 }
 
-function ShortcutSettings({ initial, close, save }) {
+function ShortcutSettings({ labels, initial, close, save }) {
   const dialog = useRef(null);
   const [draft, set] = useState(initial);
   const [record, listen] = useState(null);
@@ -246,31 +280,36 @@ function ShortcutSettings({ initial, close, save }) {
         нажатие сочетания терминала возвращает обычный размер.
       </p>
       <div className="shortcutList">
-        {Object.entries(labels).map(([key, label]) => (
-          <div className="row shortcutRow" key={key}>
-            <span className="grow">{label}</span>
-            <button
-              data-shortcut={key}
-              aria-label={label + " · " + format(draft[key])}
-              className={record === key ? "recording" : ""}
-              onClick={() => {
-                warn("");
-                listen(record === key ? null : key);
-              }}
-            >
-              {record === key ? "Нажмите клавиши…" : format(draft[key])}
-            </button>
-            <button
-              title="Убрать сочетание"
-              disabled={!draft[key]}
-              onClick={() => {
-                stop();
-                set({ ...draft, [key]: "" });
-              }}
-            >
-              <X />
-            </button>
-          </div>
+        {Object.entries(labels).map(([key, label], index) => (
+          <React.Fragment key={key}>
+            {index === Object.keys(commonLabels).length && (
+              <h3>Быстрый переход к проекту</h3>
+            )}
+            <div className="row shortcutRow">
+              <span className="grow">{label}</span>
+              <button
+                data-shortcut={key}
+                aria-label={label + " · " + format(draft[key])}
+                className={record === key ? "recording" : ""}
+                onClick={() => {
+                  warn("");
+                  listen(record === key ? null : key);
+                }}
+              >
+                {record === key ? "Нажмите клавиши…" : format(draft[key])}
+              </button>
+              <button
+                title="Убрать сочетание"
+                disabled={!draft[key]}
+                onClick={() => {
+                  stop();
+                  set({ ...draft, [key]: "" });
+                }}
+              >
+                <X />
+              </button>
+            </div>
+          </React.Fragment>
         ))}
       </div>
       {error && (

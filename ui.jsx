@@ -16,6 +16,7 @@ import Collections, {
   colors,
 } from "./Collections.jsx";
 import {
+  collections,
   reorder,
   groupKey,
   groupList,
@@ -1121,6 +1122,21 @@ function NewGroup({ draft, projectId, groups, close, save }) {
     </div>
   );
 }
+function ProjectButton({ p, drop, selected, activate }) {
+  const title = useShortcutTitle();
+  return (
+    <button
+      {...drop}
+      className={selected ? "on" : ""}
+      title={title("project:" + p.id, p.name)}
+      onClick={() => activate(p.id)}
+    >
+      {p.host ? <Server /> : <Monitor />}
+      <span>{p.name}</span>
+    </button>
+  );
+}
+
 function App({ initial }) {
   const projectSidebar = useSidebar();
   const [db, set] = use(initial),
@@ -1136,6 +1152,19 @@ function App({ initial }) {
     }),
     [db],
   );
+  const orderedProjects = React.useMemo(() => {
+    const buckets = collections(projects, catalog.projects);
+    const result = [];
+    function visit(parent, prefix) {
+      for (const p of buckets.get(parent) || [])
+        result.push({ id: p.id, path: prefix + p.name });
+      for (const group of catalog.projects)
+        if ((group.parent || "") === parent)
+          visit(groupKey(group), prefix + group.group + " › ");
+    }
+    visit("", "");
+    return result;
+  }, [projects, catalog]);
   async function persist(kind, items, groups) {
     set(
       await call("update", {
@@ -1250,323 +1279,331 @@ function App({ initial }) {
   const remote = form?.remote ?? !!form?.host;
   const show = (f) => edit({ ...f, remote: !!f.host });
   return (
-    <GroupPreferences
-      projects={catalog.projects}
-      cards={catalog.cards}
-      create={(kind, { group, groupId, pid }) =>
-        edit(
-          kind === "projects"
-            ? { project: true, folder: "~", group, groupId }
-            : { pid: pid || "", icon: "Shell", group, groupId },
-        )
-      }
-      saveGroups={(kind, groups, first, updated) =>
-        persist(
-          kind,
-          db[kind].map((item) =>
-            groupKey(item) === groupKey(first)
-              ? {
-                  ...item,
-                  group: updated.group,
-                  groupId: updated.group ? groupKey(first) : undefined,
-                  groupColor: updated.groupColor,
-                }
-              : item,
-          ),
-          groups,
-        )
-      }
+    <ShortcutProvider
+      projects={orderedProjects}
+      current={id}
+      activate={activate}
     >
-      <ResizableSidebar sidebar={projectSidebar}>
-        <aside>
-          <h2>
-            <b className="logo">
-              <Shell />
-            </b>
-            t-launcher
-          </h2>
-          <div className="row caption">
-            ПРОЕКТЫ
-            <span className="grow" />
-            <button
-              title="Создать группу проектов"
-              onClick={() => newGroup({ kind: "projects" })}
-            >
-              <FolderPlus />
-            </button>
-            <button
-              title="Создать проект"
-              onClick={() => edit({ project: true, folder: "~" })}
-            >
-              <Plus />
-            </button>
-          </div>
-          <Collections
-            items={projects}
-            definitions={catalog.projects}
-            newGroup={newGroup}
-            move={move}
-          >
-            {(p, drop) => (
-              <button
-                className={p.id === id ? "on" : ""}
-                key={p.id}
-                {...drop}
-                onClick={() => activate(p.id)}
-              >
-                {p.host ? <Server /> : <Monitor />}
-                <span>{p.name}</span>
-              </button>
-            )}
-          </Collections>
-        </aside>
-      </ResizableSidebar>
-      {projects
-        .filter((p) => opened.includes(p.id))
-        .map((p) => (
-          <Workspace
-            projectSidebar={projectSidebar}
-            key={JSON.stringify([
-              p.id,
-              p.host || "",
-              p.folder || "~",
-              p.key || "",
-              p.port || "",
-            ])}
-            p={p}
-            cards={cards}
-            definitions={catalog.cards}
-            newGroup={newGroup}
-            move={move}
-            active={p.id === id}
-            edit={show}
-          />
-        ))}
-      {draft && (
-        <NewGroup
-          draft={draft}
-          groups={catalog[draft.kind]}
-          projectId={id}
-          close={() => newGroup(null)}
-          save={(item) =>
-            persist(draft.kind, db[draft.kind], [...catalog[draft.kind], item])
-          }
-        />
-      )}
-      {form && (
-        <div className="back">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              save();
-            }}
-            onKeyDown={(e) => e.key === "Escape" && edit(null)}
-          >
-            <div className="row">
-              <h2>
-                {form.project
-                  ? form.id
-                    ? "Настройки проекта"
-                    : "Новый проект"
-                  : form.id
-                    ? "Изменить команду"
-                    : "Новая команда"}
-              </h2>
+      <GroupPreferences
+        projects={catalog.projects}
+        cards={catalog.cards}
+        create={(kind, { group, groupId, pid }) =>
+          edit(
+            kind === "projects"
+              ? { project: true, folder: "~", group, groupId }
+              : { pid: pid || "", icon: "Shell", group, groupId },
+          )
+        }
+        saveGroups={(kind, groups, first, updated) =>
+          persist(
+            kind,
+            db[kind].map((item) =>
+              groupKey(item) === groupKey(first)
+                ? {
+                    ...item,
+                    group: updated.group,
+                    groupId: updated.group ? groupKey(first) : undefined,
+                    groupColor: updated.groupColor,
+                  }
+                : item,
+            ),
+            groups,
+          )
+        }
+      >
+        <ResizableSidebar sidebar={projectSidebar}>
+          <aside>
+            <h2>
+              <b className="logo">
+                <Shell />
+              </b>
+              t-launcher
+            </h2>
+            <div className="row caption">
+              ПРОЕКТЫ
               <span className="grow" />
-              <button type="button" onClick={() => edit(null)}>
-                <X />
+              <button
+                title="Создать группу проектов"
+                onClick={() => newGroup({ kind: "projects" })}
+              >
+                <FolderPlus />
+              </button>
+              <button
+                title="Создать проект"
+                onClick={() => edit({ project: true, folder: "~" })}
+              >
+                <Plus />
               </button>
             </div>
-            <label>Название{field("name", "", true)}</label>
-            <GroupField
-              items={groupItems}
-              form={{ ...form, groupColor }}
-              edit={edit}
+            <Collections
+              items={projects}
+              definitions={catalog.projects}
+              newGroup={newGroup}
+              move={move}
+            >
+              {(p, drop) => (
+                <ProjectButton
+                  key={p.id}
+                  p={p}
+                  drop={drop}
+                  selected={p.id === id}
+                  activate={activate}
+                />
+              )}
+            </Collections>
+          </aside>
+        </ResizableSidebar>
+        {projects
+          .filter((p) => opened.includes(p.id))
+          .map((p) => (
+            <Workspace
+              projectSidebar={projectSidebar}
+              key={JSON.stringify([
+                p.id,
+                p.host || "",
+                p.folder || "~",
+                p.key || "",
+                p.port || "",
+              ])}
+              p={p}
+              cards={cards}
+              definitions={catalog.cards}
+              newGroup={newGroup}
+              move={move}
+              active={p.id === id}
+              edit={show}
             />
-            {form.project ? (
-              <>
-                <label>
-                  Подключение
-                  <select
-                    value={remote ? "ssh" : "local"}
-                    onChange={(e) =>
-                      edit({ ...form, remote: e.target.value === "ssh" })
-                    }
-                  >
-                    <option value="local">Локальное</option>
-                    <option value="ssh">SSH</option>
-                  </select>
-                </label>
-                {remote && (
-                  <>
-                    <label>
-                      Хост или псевдоним из ~/.ssh/config
-                      <input
-                        list="hosts"
-                        required
-                        placeholder="user@server"
-                        value={form.host || ""}
-                        onChange={(e) =>
-                          edit({ ...form, host: e.target.value })
-                        }
-                      />
-                    </label>
-                    <datalist id="hosts">
-                      {initial.hosts.map((h) => (
-                        <option key={h}>{h}</option>
-                      ))}
-                    </datalist>
-                    <label>Порт{field("port", "Из настроек SSH")}</label>
-                    <label>
-                      Ключ SSH
-                      <input
-                        list="keys"
-                        placeholder="Автоматически"
-                        value={form.key || ""}
-                        onChange={(e) => edit({ ...form, key: e.target.value })}
-                      />
-                    </label>
-                    <datalist id="keys">
-                      {initial.keys.map((h) => (
-                        <option key={h}>{h}</option>
-                      ))}
-                    </datalist>
-                  </>
-                )}
-                <label>
-                  Рабочая папка
-                  <div className="row">
-                    {field("folder", "~")}
-                    {!remote && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const folder = await call("pick");
-                          if (folder) edit({ ...form, folder });
-                        }}
-                      >
-                        <FolderOpen />
-                      </button>
-                    )}
-                  </div>
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    name="rememberLayout"
-                    checked={!!form.rememberLayout}
-                    onChange={(e) =>
-                      edit({ ...form, rememberLayout: e.target.checked })
-                    }
-                  />{" "}
-                  Запоминать вид проекта после перезапуска
-                  <small>
-                    Режим и высоту терминала, выбранную вкладку и группу команд,
-                    ширину и число панелей проводника, их расположение и папки.
-                  </small>
-                </label>
-                <label>
-                  Пароль sudo
-                  {field(
-                    "password",
-                    form.hasSecret
-                      ? "Сохранён · введите для замены"
-                      : "Необязательно",
-                    false,
-                    "password",
+          ))}
+        {draft && (
+          <NewGroup
+            draft={draft}
+            groups={catalog[draft.kind]}
+            projectId={id}
+            close={() => newGroup(null)}
+            save={(item) =>
+              persist(draft.kind, db[draft.kind], [
+                ...catalog[draft.kind],
+                item,
+              ])
+            }
+          />
+        )}
+        {form && (
+          <div className="back">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                save();
+              }}
+              onKeyDown={(e) => e.key === "Escape" && edit(null)}
+            >
+              <div className="row">
+                <h2>
+                  {form.project
+                    ? form.id
+                      ? "Настройки проекта"
+                      : "Новый проект"
+                    : form.id
+                      ? "Изменить команду"
+                      : "Новая команда"}
+                </h2>
+                <span className="grow" />
+                <button type="button" onClick={() => edit(null)}>
+                  <X />
+                </button>
+              </div>
+              <label>Название{field("name", "", true)}</label>
+              <GroupField
+                items={groupItems}
+                form={{ ...form, groupColor }}
+                edit={edit}
+              />
+              {form.project ? (
+                <>
+                  <label>
+                    Подключение
+                    <select
+                      value={remote ? "ssh" : "local"}
+                      onChange={(e) =>
+                        edit({ ...form, remote: e.target.value === "ssh" })
+                      }
+                    >
+                      <option value="local">Локальное</option>
+                      <option value="ssh">SSH</option>
+                    </select>
+                  </label>
+                  {remote && (
+                    <>
+                      <label>
+                        Хост или псевдоним из ~/.ssh/config
+                        <input
+                          list="hosts"
+                          required
+                          placeholder="user@server"
+                          value={form.host || ""}
+                          onChange={(e) =>
+                            edit({ ...form, host: e.target.value })
+                          }
+                        />
+                      </label>
+                      <datalist id="hosts">
+                        {initial.hosts.map((h) => (
+                          <option key={h}>{h}</option>
+                        ))}
+                      </datalist>
+                      <label>Порт{field("port", "Из настроек SSH")}</label>
+                      <label>
+                        Ключ SSH
+                        <input
+                          list="keys"
+                          placeholder="Автоматически"
+                          value={form.key || ""}
+                          onChange={(e) =>
+                            edit({ ...form, key: e.target.value })
+                          }
+                        />
+                      </label>
+                      <datalist id="keys">
+                        {initial.keys.map((h) => (
+                          <option key={h}>{h}</option>
+                        ))}
+                      </datalist>
+                    </>
                   )}
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={!!form.auto}
-                    onChange={(e) => edit({ ...form, auto: e.target.checked })}
-                  />{" "}
-                  Использовать пароль для карточек sudo
-                </label>
-                {form.hasSecret && (
+                  <label>
+                    Рабочая папка
+                    <div className="row">
+                      {field("folder", "~")}
+                      {!remote && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const folder = await call("pick");
+                            if (folder) edit({ ...form, folder });
+                          }}
+                        >
+                          <FolderOpen />
+                        </button>
+                      )}
+                    </div>
+                  </label>
                   <label>
                     <input
                       type="checkbox"
+                      name="rememberLayout"
+                      checked={!!form.rememberLayout}
                       onChange={(e) =>
-                        edit({ ...form, clear: e.target.checked })
+                        edit({ ...form, rememberLayout: e.target.checked })
                       }
                     />{" "}
-                    Удалить пароль
+                    Запоминать вид проекта после перезапуска
+                    <small>
+                      Режим и высоту терминала, выбранную вкладку и группу
+                      команд, ширину и число панелей проводника, их расположение
+                      и папки.
+                    </small>
                   </label>
-                )}
-                <small>
-                  При смене SSH-подключения сохранённый пароль удаляется.
-                </small>
-              </>
-            ) : (
-              <>
-                <label>Описание{field("desc")}</label>
-                <label>
-                  Команда{field("code", "Например, git status", true)}
-                </label>
-                <div className="row wrap">
-                  {Object.entries(icons).map(([icon, I]) => (
-                    <button
-                      type="button"
-                      title={icon}
-                      key={icon}
-                      className={form.icon === icon ? "on" : ""}
-                      onClick={() => edit({ ...form, icon })}
-                    >
-                      <I />
-                    </button>
-                  ))}
-                </div>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={!form.pid}
-                    onChange={(e) =>
-                      edit({
-                        ...form,
-                        groupColor: undefined,
-                        group: "",
-                        groupId: undefined,
-                        addingGroup: false,
-                        pid: e.target.checked ? "" : id,
-                      })
-                    }
-                  />{" "}
-                  Показывать во всех проектах
-                </label>
-              </>
-            )}
-            <div className="row">
-              {form.id && (!form.project || projects.length > 1) && (
-                <button
-                  className="danger"
-                  type="button"
-                  onClick={() =>
-                    confirm(
-                      form.project
-                        ? "Удалить проект с его карточками?"
-                        : "Удалить карточку?",
-                    ) && save(true)
-                  }
-                >
-                  <Trash2 />
-                  Удалить
-                </button>
+                  <label>
+                    Пароль sudo
+                    {field(
+                      "password",
+                      form.hasSecret
+                        ? "Сохранён · введите для замены"
+                        : "Необязательно",
+                      false,
+                      "password",
+                    )}
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!!form.auto}
+                      onChange={(e) =>
+                        edit({ ...form, auto: e.target.checked })
+                      }
+                    />{" "}
+                    Использовать пароль для карточек sudo
+                  </label>
+                  {form.hasSecret && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        onChange={(e) =>
+                          edit({ ...form, clear: e.target.checked })
+                        }
+                      />{" "}
+                      Удалить пароль
+                    </label>
+                  )}
+                  <small>
+                    При смене SSH-подключения сохранённый пароль удаляется.
+                  </small>
+                </>
+              ) : (
+                <>
+                  <label>Описание{field("desc")}</label>
+                  <label>
+                    Команда{field("code", "Например, git status", true)}
+                  </label>
+                  <div className="row wrap">
+                    {Object.entries(icons).map(([icon, I]) => (
+                      <button
+                        type="button"
+                        title={icon}
+                        key={icon}
+                        className={form.icon === icon ? "on" : ""}
+                        onClick={() => edit({ ...form, icon })}
+                      >
+                        <I />
+                      </button>
+                    ))}
+                  </div>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!form.pid}
+                      onChange={(e) =>
+                        edit({
+                          ...form,
+                          groupColor: undefined,
+                          group: "",
+                          groupId: undefined,
+                          addingGroup: false,
+                          pid: e.target.checked ? "" : id,
+                        })
+                      }
+                    />{" "}
+                    Показывать во всех проектах
+                  </label>
+                </>
               )}
-              <span className="grow" />
-              <button className="primary">Сохранить</button>
-            </div>
-          </form>
-        </div>
-      )}
-    </GroupPreferences>
+              <div className="row">
+                {form.id && (!form.project || projects.length > 1) && (
+                  <button
+                    className="danger"
+                    type="button"
+                    onClick={() =>
+                      confirm(
+                        form.project
+                          ? "Удалить проект с его карточками?"
+                          : "Удалить карточку?",
+                      ) && save(true)
+                    }
+                  >
+                    <Trash2 />
+                    Удалить
+                  </button>
+                )}
+                <span className="grow" />
+                <button className="primary">Сохранить</button>
+              </div>
+            </form>
+          </div>
+        )}
+      </GroupPreferences>
+    </ShortcutProvider>
   );
 }
 call("init").then((initial) =>
-  createRoot(document.querySelector("#root")).render(
-    <ShortcutProvider>
-      <App initial={initial} />
-    </ShortcutProvider>,
-  ),
+  createRoot(document.querySelector("#root")).render(<App initial={initial} />),
 );
