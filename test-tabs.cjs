@@ -11,6 +11,20 @@ app.on("browser-window-created", (_, win) => {
         const tabs=()=>document.querySelectorAll('.tabs button:has(.closeTab)')
         const names=()=>[...tabs()].map(t=>t.querySelector('.tabLabel').textContent).join('|')
         for(let i=0;i<50&&!tabs().length;i++)await tick()
+        async function move(from,to,after){
+          const source=tabs()[from], target=tabs()[to]
+          if(!source.draggable)throw Error('Not draggable')
+          const rect=target.getBoundingClientRect()
+          const dataTransfer=new DataTransfer()
+          const send=(el,type)=>el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer,clientX:rect.left+rect.width*(after ? .8 : .2)}))
+          send(source,'dragstart')
+          send(target,'dragover')
+          await tick()
+          if(!document.querySelector('.tabs [data-insert]'))throw Error('No insertion marker')
+          send(target,'drop')
+          send(source,'dragend')
+          await tick()
+        }
         async function rename(i,value,type='dblclick') {
           tabs()[i].dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true}))
           await tick()
@@ -20,7 +34,11 @@ app.on("browser-window-created", (_, win) => {
           await tick()
         }
         if(${restart}){
-          if(names()!=='Сборка|Логи')throw Error('Restore: '+names())
+          if(names()!=='Логи|Терминал 2|Сборка')throw Error('Restore: '+names())
+          await move(0,2,true)
+          if(names()!=='Терминал 2|Сборка|Логи')throw Error('Move right: '+names())
+          tabs()[0].querySelector('.closeTab').click()
+          await tick()
           tabs()[0].querySelector('.closeTab').click()
           await tick()
           if(names()!=='Логи')throw Error('Close: '+names())
@@ -37,6 +55,14 @@ app.on("browser-window-created", (_, win) => {
           tabs()[1].querySelector('.closeTab').click()
           await tick()
           if(!session.isConnected||names()!=='Сборка|Логи')throw Error('Rename: '+names())
+          document.querySelector('[aria-label="Новая вкладка"]').click()
+          await tick()
+          const active=document.querySelector('.tabs .on')
+          await move(0,2,true)
+          if(names()!=='Логи|Терминал 2|Сборка'||!active.classList.contains('on')||document.querySelectorAll('.xterm')[2]!==session)throw Error('Move right: '+names())
+          await move(2,0,false)
+          if(names()!=='Сборка|Логи|Терминал 2')throw Error('Move left: '+names())
+          await move(0,2,true)
         }
       })()`);
       console.log(

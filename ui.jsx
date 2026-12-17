@@ -432,21 +432,23 @@ function restoreTabs(project) {
   try {
     const data = JSON.parse(localStorage.getItem(tabNamesKey(project.id)));
     if (Array.isArray(data))
-      saved = data.filter(
-        (row) => typeof row?.name === "string" && row.name.trim(),
-      );
+      saved = data.filter((row) => typeof row?.name === "string");
   } catch {}
   const paths = {};
-  const ids = saved.map((row) => {
+  const rows = saved.map((row, i) => {
     const id = uid();
     if (project.host && row.local === true)
       paths[id] = { local: true, folder: "~" };
-    return id;
+    return {
+      id,
+      name: row.name,
+      number:
+        Number.isSafeInteger(row.number) && row.number > 0 ? row.number : i + 1,
+    };
   });
   return {
-    ids: ids.length ? ids : [uid()],
+    rows: rows.length ? rows : [{ id: uid(), name: "", number: 1 }],
     paths,
-    names: saved.map((row) => row.name),
   };
 }
 
@@ -509,7 +511,9 @@ function Workspace({
   const [initialLayout] = use(() => readLayout(p));
   const [restored] = use(() => restoreTabs(p));
   const paths = useRef(restored.paths);
-  const [names, setNames] = use(restored.names);
+  const [rows, setRows] = use(restored.rows);
+  const tabs = rows.map((row) => row.id);
+  const names = rows.map((row) => row.name);
   const [editingTab, rename] = use(null);
   const [states, updateStates] = use({});
   function setStatus(id, phase) {
@@ -519,7 +523,7 @@ function Workspace({
     const key = uid();
     revealTerminal();
     paths.current[key] = { folder, local };
-    setTabs([...tabs, key]);
+    appendTab(key);
     select(key);
   }
   const [locations, locate] = use(() =>
@@ -541,8 +545,7 @@ function Workspace({
       prev.map((pane, j) => (j === i ? { ...pane, ...change } : pane)),
     );
   }
-  const [tabs, setTabs] = use(restored.ids),
-    [tab, select] = use(tabs[0]),
+  const [tab, select] = use(tabs[0]),
     [mode, panes] = use(
       initialLayout.mode === 2
         ? 2
@@ -623,7 +626,7 @@ function Workspace({
       tabStrip.current
         ?.querySelector(".on")
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [active, tab]);
+  }, [active, tab, rows]);
   function showWorkspace(files) {
     if (files && !mode) panes(1);
     explore(files);
@@ -631,37 +634,81 @@ function Workspace({
   function newTab() {
     revealTerminal();
     const id = uid();
-    setTabs([...tabs, id]);
+    appendTab(id);
     select(id);
   }
   function standardName(i) {
     return (
       (paths.current[tabs[i]]?.local ? "Mac" : p.host ? "SSH" : "Терминал") +
       " " +
-      (i + 1)
+      rows[i].number
     );
   }
-  function saveNames(nextTabs, nextNames) {
-    const saved = nextTabs.flatMap((id, i) =>
-      nextNames[i]
-        ? [{ name: nextNames[i], local: !!paths.current[id]?.local }]
-        : [],
-    );
-    if (saved.length)
-      localStorage.setItem(tabNamesKey(p.id), JSON.stringify(saved));
-    else localStorage.removeItem(tabNamesKey(p.id));
-    setNames(nextNames);
+  function saveTabs(next) {
+    const saved = next.map(({ id, name, number }) => ({
+      name,
+      number,
+      local: !!paths.current[id]?.local,
+    }));
+    if (
+      saved.length === 1 &&
+      !saved[0].name &&
+      !saved[0].local &&
+      saved[0].number === 1
+    )
+      localStorage.removeItem(tabNamesKey(p.id));
+    else localStorage.setItem(tabNamesKey(p.id), JSON.stringify(saved));
+    setRows(next);
+  }
+  function appendTab(id) {
+    const used = new Set(rows.map((row) => row.number));
+    let number = 1;
+    while (used.has(number)) number++;
+    saveTabs([...rows, { id, number, name: "" }]);
   }
   function closeTab(id) {
-    const rest = tabs.filter((key) => key !== id);
-    if (!rest.length) rest.push(uid());
-    saveNames(
-      rest,
-      tabs.flatMap((key, i) => (key === id ? [] : [names[i]])),
-    );
-    setTabs(rest);
-    if (tab === id) select(rest[Math.min(tabs.indexOf(id), rest.length - 1)]);
+    const rest = rows.filter((row) => row.id !== id);
+    if (!rest.length) rest.push({ id: uid(), name: "", number: 1 });
+    if (rest.length === 1) rest[0] = { ...rest[0], number: 1 };
+    saveTabs(rest);
+    if (tab === id)
+      select(rest[Math.min(tabs.indexOf(id), rest.length - 1)].id);
     delete paths.current[id];
+  }
+
+  const draggedTab = useRef(null);
+  const [insertAt, markInsert] = use(null);
+  function endDrag() {
+    draggedTab.current = null;
+    markInsert(null);
+  }
+  function tabDrop(e) {
+    const from = tabs.indexOf(draggedTab.current);
+    if (from < 0) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const strip = e.currentTarget;
+    const buttons = strip.querySelectorAll("button[data-terminal-tab]");
+    let slot = 0;
+    for (const button of buttons) {
+      const rect = button.getBoundingClientRect();
+      if (e.clientX < rect.left + rect.width / 2) break;
+      slot++;
+    }
+    const to = slot > from ? slot - 1 : slot;
+    if (e.type === "dragover") {
+      const bounds = strip.getBoundingClientRect();
+      if (e.clientX < bounds.left + 30) strip.scrollLeft -= 18;
+      else if (e.clientX > bounds.right - 30) strip.scrollLeft += 18;
+      markInsert(from === to ? null : slot);
+      return;
+    }
+    endDrag();
+    if (from === to) return;
+    const reordered = [...rows];
+    const [item] = reordered.splice(from, 1);
+    reordered.splice(to, 0, item);
+    saveTabs(reordered);
   }
   const tabIndex = tabs.indexOf(tab);
   function offsetIndex(step) {
@@ -671,6 +718,7 @@ function Workspace({
     const tips = [
       names[index],
       "Двойной щелчок или ПКМ — переименовать",
+      tabs.length > 1 && "Перетащите для изменения порядка",
     ].filter(Boolean);
     if (index === tabIndex) return tips.join("\n");
     if (index === offsetIndex(-1))
@@ -726,7 +774,7 @@ function Workspace({
       local: false,
       folder: paths.current[tab]?.folder ?? p.folder ?? "~",
     };
-    setTabs(tabs.map((id) => (id === tab ? next : id)));
+    setRows(rows.map((row) => (row.id === tab ? { ...row, id: next } : row)));
     select(next);
     setStatus(next, "connecting");
   }
@@ -1048,11 +1096,34 @@ function Workspace({
           }}
         />
         <div className="terminalBar">
-          <div className="tabs" ref={tabStrip}>
+          <div
+            className="tabs"
+            ref={tabStrip}
+            onDragOver={tabDrop}
+            onDrop={tabDrop}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) markInsert(null);
+            }}
+          >
             {tabs.map((id, i) => (
               <button
                 key={id}
                 className={tab === id ? "on" : ""}
+                data-terminal-tab=""
+                draggable={tabs.length > 1}
+                data-insert={
+                  insertAt === i
+                    ? "left"
+                    : insertAt === tabs.length && i === tabs.length - 1
+                      ? "right"
+                      : undefined
+                }
+                onDragStart={(e) => {
+                  draggedTab.current = id;
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("application/x-t-launcher-tab", id);
+                }}
+                onDragEnd={endDrag}
                 title={tabTitle(i)}
                 onDoubleClick={() => rename(i)}
                 onContextMenu={(e) => {
@@ -1148,9 +1219,11 @@ function Workspace({
           fallback={standardName(editingTab)}
           close={() => rename(null)}
           save={(value) => {
-            const next = [...names];
-            next[editingTab] = value;
-            saveNames(tabs, next);
+            saveTabs(
+              rows.map((row, i) =>
+                i === editingTab ? { ...row, name: value } : row,
+              ),
+            );
             rename(null);
           }}
         />
