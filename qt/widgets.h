@@ -88,10 +88,8 @@ class Preview : public QWidget {
     bool expanded;
     QTextDocument doc;
     void layoutText() {
-        doc.setTextWidth(qMax(width(), 1));
-        setFixedHeight(expanded
-                           ? qCeil(doc.size().height())
-                           : fontMetrics().lineSpacing() * qMin(3, int(source.count('\n') + 1)) + 4);
+        if (expanded) doc.setTextWidth(qMax(width(), 1));
+        setFixedHeight(expanded ? qCeil(doc.size().height()) : fontMetrics().lineSpacing() + 4);
     }
     void resizeEvent(QResizeEvent *) override { layoutText(); }
     void paintEvent(QPaintEvent *) override {
@@ -100,17 +98,14 @@ class Preview : public QWidget {
             doc.drawContents(&p);
             return;
         }
-        auto lines = source.split('\n');
-        for (int i = 0; i < qMin(3, int(lines.size())); ++i) {
-            auto line = lines[i];
-            if (i == 2 && lines.size() > 3)
-                line += "…";
-            QTextDocument part;
-            part.setDocumentMargin(0);
-            part.setDefaultFont(font());
-            part.setHtml(html(fontMetrics().elidedText(line, Qt::ElideRight, width() - 3)));
-            part.drawContents(&p);
-            p.translate(0, fontMetrics().lineSpacing());
+        p.translate(0, (height() - doc.size().height()) / 2);
+        doc.drawContents(&p);
+        if (doc.idealWidth() > width()) {
+            p.resetTransform();
+            QLinearGradient fog(qMax(0,width()-46),0,width(),0);
+            fog.setColorAt(0,QColor(23,26,32,0));
+            fog.setColorAt(1,QColor("#171a20"));
+            p.fillRect(rect(),fog);
         }
     }
 
@@ -124,10 +119,9 @@ class Preview : public QWidget {
         doc.setDocumentMargin(0);
         doc.setDefaultFont(font());
         QTextOption option;
-        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        option.setWrapMode(expanded ? QTextOption::WrapAtWordBoundaryOrAnywhere : QTextOption::NoWrap);
         doc.setDefaultTextOption(option);
-        if (expanded)
-            doc.setHtml(html(source));
+        doc.setHtml(html(expanded ? source : source.left(2048).simplified()));
         layoutText();
     }
 };

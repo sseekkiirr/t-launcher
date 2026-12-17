@@ -950,7 +950,7 @@ class Workspace : public QWidget {
                 }
                 grid->addWidget(card(c), r++, 0, 1, columns);
             } else {
-                grid->addWidget(card(c), r, col++);
+                grid->addWidget(card(c), r, col++, Qt::AlignTop);
                 if (col == columns) {
                     ++r;
                     col = 0;

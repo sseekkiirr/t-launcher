@@ -1248,7 +1248,7 @@ aside .caption button {
 .commandLine pre {
   line-height: 1.5;
   tab-size: 4;
-  max-height: calc(3lh + 12px);
+  max-height: calc(1lh + 12px);
 }
 article.expandedCard {
   grid-column: 1 / -1;
@@ -1287,10 +1287,13 @@ article.expandedCard {
   background: var(--app-accent);
   border-radius: 50%;
 }
+article:not(.expandedCard) {
+  align-self: start;
+}
 article:not(.expandedCard) .commandLine pre {
   overflow: hidden;
-  white-space: pre;
-  text-overflow: ellipsis;
+  white-space: nowrap;
+  mask-image: linear-gradient(to right, black calc(100% - 46px), transparent);
 }
 article.expandedCard .commandLine pre {
   overflow: visible;
