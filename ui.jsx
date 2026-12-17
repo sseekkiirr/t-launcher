@@ -85,6 +85,7 @@ const icons = {
 const { call } = window.bridge,
   uid = () => crypto.randomUUID(),
   terms = new Map();
+const localMachine = navigator.platform.startsWith("Mac") ? "Mac" : "Linux";
 const error = (e) => alert(e.message.replace(/^.*?Error: /, ""));
 window.onunhandledrejection = (e) => error(e.reason);
 window.bridge.output((id, s, done, reason) => {
@@ -333,7 +334,7 @@ function Pane({
       <div className="row">
         {p.host && (
           <button title="Переключить расположение" onClick={toggle}>
-            {local ? "Mac" : "SSH"}
+            {local ? localMachine : "SSH"}
           </button>
         )}
         <button disabled={!data.parent} onClick={() => load(data.parent)}>
@@ -710,7 +711,11 @@ function Workspace({
   }
   function standardName(i) {
     return (
-      (paths.current[tabs[i]]?.local ? "Mac" : p.host ? "SSH" : "Терминал") +
+      (paths.current[tabs[i]]?.local
+        ? localMachine
+        : p.host
+          ? "SSH"
+          : "Терминал") +
       " " +
       rows[i].number
     );

@@ -13,7 +13,9 @@ async function check() {
     mode: 0o700,
   });
   const app = spawn(
-    path.resolve("release/t-launcher.app/Contents/MacOS/t-launcher"),
+    process.platform === "linux"
+      ? "/opt/t-launcher/t-launcher"
+      : path.resolve("release/t-launcher.app/Contents/MacOS/t-launcher"),
     ["--user-data-dir=" + dir],
     {
       env: {
@@ -21,6 +23,8 @@ async function check() {
         SHELL: shell,
         HOME: dir,
         PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+        XDG_CONFIG_HOME: dir,
+        XDG_CACHE_HOME: dir,
       },
       stdio: "inherit",
     },

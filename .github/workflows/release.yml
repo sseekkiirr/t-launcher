@@ -1,0 +1,94 @@
+name: Build and release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
+      - 'packaging/**'
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: linux
+          - os: macos-15
+            target: mac
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check release version
+        run: |
+          echo "VERSION=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+          fi
+      - name: Install dependencies
+        run: |
+          npm ci
+          node node_modules/electron/install.js
+      - name: Build and test the Linux package
+        if: matrix.target == 'linux'
+        run: |
+          npm run linux
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth ./release/t-launcher_${VERSION}_amd64.deb
+          xvfb-run -a node packaging/check-app.cjs
+      - name: Build and test the macOS app
+        if: matrix.target == 'mac'
+        run: |
+          test "$(uname -m)" = arm64
+          npm run mac
+          node packaging/check-app.cjs
+          ditto -c -k --keepParent release/t-launcher.app "release/t-launcher-${VERSION}-macos-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            release/*.deb
+            release/*.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          merge-multiple: true
+          path: packages
+      - name: Publish verified packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: packages
+        run: |
+          sha256sum *.deb *.zip > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "t-launcher $GITHUB_REF_NAME" \
+            --notes 'Менеджер команд для локальных и SSH-проектов с терминалом, двухпанельным проводником и очередью передач.
+
+          **macOS · Apple Silicon** — распакуйте ZIP и перенесите t-launcher.app в «Программы». Сборка с локальной подписью, без нотариального заверения Apple.
+
+          **Linux · x86-64** — пакет .deb проверен на Ubuntu 22.04. В папке загрузки выполните `sudo apt install ./t-launcher_*_amd64.deb`.
+
+          Контрольные суммы файлов приведены в SHA256SUMS.' \
+            *.deb *.zip SHA256SUMS

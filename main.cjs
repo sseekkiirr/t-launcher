@@ -26,6 +26,8 @@ const { sshHint } = require("./ssh-errors.cjs");
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 const sessions = new Map();
 let win, state, file;
+const mac = process.platform === "darwin";
+const localMachine = mac ? "Mac" : "Linux";
 const project = (id) => {
   const p = state.projects.find((p) => p.id === id);
   if (!p) throw Error("Проект закрыт");
@@ -283,10 +285,10 @@ async function transfer(
     }
   };
   const route = same
-    ? p.host || "Mac"
+    ? p.host || localMachine
     : fromLocal
-      ? "Mac → " + p.host
-      : p.host + " → Mac";
+      ? localMachine + " → " + p.host
+      : p.host + " → " + localMachine;
 
   const details = {
     name,
@@ -454,7 +456,7 @@ async function transfer(
           type: "question",
           message: regular ? "Файл уже существует" : "Совпадение имён",
           detail: [
-            toLocal || !p.host ? "Этот Mac" : p.host,
+            toLocal || !p.host ? "Этот " + localMachine : p.host,
             dst,
             regular
               ? "Заменить файл в папке назначения?"
@@ -668,7 +670,7 @@ const api = {
     const p = location?.local ? {} : { ...project(pid) };
     if (location) p.folder = location.folder;
     const proc = pty.spawn(
-      p.host ? "ssh" : process.env.SHELL || "/bin/zsh",
+      p.host ? "ssh" : process.env.SHELL || (mac ? "/bin/zsh" : "/bin/bash"),
       p.host
         ? [
             "-tt",
@@ -755,7 +757,11 @@ const api = {
       defaultId: 0,
       cancelId: 0,
       message: "Использовать пароль sudo?",
-      detail: [p.host || "Этот Mac", p.folder || "~", card.code].join("\n"),
+      detail: [
+        p.host || "Этот " + localMachine,
+        p.folder || "~",
+        card.code,
+      ].join("\n"),
     });
     if (response !== 1) return "Отменено";
     return run(p, p.host ? cmd : "/bin/sh", ["-c", cmd], null, marker);
@@ -776,7 +782,9 @@ app.whenReady().then(() => {
   state = fs.existsSync(file)
     ? JSON.parse(fs.readFileSync(file, "utf8"))
     : {
-        projects: [{ id: "mac", name: "Мой Mac", folder: home, host: "" }],
+        projects: [
+          { id: "mac", name: "Мой " + localMachine, folder: home, host: "" },
+        ],
         cards: [
           ["Текущая папка", "Показать полный путь", "pwd", "Folder", "mac"],
           [
@@ -803,7 +811,17 @@ app.whenReady().then(() => {
           pid,
         })),
       };
+  const icon = path.join(
+    __dirname,
+    app.isPackaged
+      ? "rocket.png"
+      : mac
+        ? "packaging/rocket-mac.png"
+        : "packaging/rocket.png",
+  );
+  if (mac) app.dock.setIcon(icon);
   win = new BrowserWindow({
+    icon,
     width: 1390,
     height: 900,
     minWidth: 960,

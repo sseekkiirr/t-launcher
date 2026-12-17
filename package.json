@@ -11,6 +11,7 @@
     "test:syntax": "npm run build && node run-smoke.cjs --syntax",
     "test:ui": "npm run build && node run-smoke.cjs --ui",
     "test": "npm run build && node test-storage.cjs && node run-smoke.cjs",
+    "linux": "npm run build && node packaging/linux.cjs",
     "mac": "npm run build && node packaging/mac.cjs"
   },
   "dependencies": {
