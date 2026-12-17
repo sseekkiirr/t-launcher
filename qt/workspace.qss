@@ -40,8 +40,9 @@ QHeaderView::section {background:#1e222a;color:#9eabc1;border:0;padding:5px}
 QProgressBar {border:0;background:#202630;text-align:center;border-radius:4px}
 QProgressBar::chunk {background:#315678;border-radius:4px}
 QComboBox {padding-right:30px}
-QComboBox::drop-down {width:28px;border:none}
+QComboBox::drop-down {width:30px;border:none}
+QComboBox::down-arrow {image:url(:/dropdown.svg);width:17px;height:17px}
 QCheckBox {spacing:8px}
 QCheckBox::indicator {width:15px;height:15px;border:1px solid #51596c;border-radius:4px;background:#171a20}
-QCheckBox::indicator:checked {background:#88c7ff;border-color:#88c7ff}
+QCheckBox::indicator:checked {image:url(:/tick.svg);background:#88c7ff;border-color:#88c7ff}
 QDialog QPushButton:checked {border:1px solid #88c7ff}

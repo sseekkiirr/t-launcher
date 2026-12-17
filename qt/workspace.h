@@ -1510,6 +1510,14 @@ class Workspace : public QWidget {
         }
         if (!terminal->text().contains("TL-UI-73429"))
             return 12;
+        auto release = [](QString prefix) {
+            QString name = prefix + "99.0.0-" + nativeSuffix();
+            auto url = "https://github.com/sseekkiirr/t-launcher/releases/download/v99.0.0/" + name;
+            Arr assets{Obj{{"name", name}, {"browser_download_url", url}}};
+            return nativeRelease({Obj{{"tag_name", "v99.0.0"}, {"assets", assets}}});
+        };
+        if (!release("t-launcher-").url.isEmpty() || release("t-launcher-qt-").version != "99.0.0")
+            return 33;
         auto shotSettings = qEnvironmentVariable("TL_SHOT");
         bool checked = false;
         QTimer::singleShot(0, this, [&] {

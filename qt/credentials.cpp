@@ -2,8 +2,10 @@
 #ifdef Q_OS_MACOS
 #include <Security/Security.h>
 #elif defined(Q_OS_WIN)
-#include <wincred.h>
 #include <windows.h>
+
+// wincred.h uses the Windows SDK types above.
+#include <wincred.h>
 #endif
 
 // No fallback to project JSON, environment variables or process arguments.

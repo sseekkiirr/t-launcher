@@ -7,16 +7,19 @@ struct Release {
     QString version;
     QUrl url;
 };
+inline QString nativeSuffix() {
+#ifdef Q_OS_MACOS
+    return "macos-" + QSysInfo::currentCpuArchitecture() + ".zip";
+#elif defined(Q_OS_WIN)
+    return "windows-x64.zip";
+#else
+    return "linux-x64.deb";
+#endif
+}
 inline Release nativeRelease(const Arr &releases) {
     Release best;
     const QString base = "https://github.com/sseekkiirr/t-launcher/releases/download/";
-#ifdef Q_OS_MACOS
-    const QString suffix = "macos-" + QSysInfo::currentCpuArchitecture() + ".zip";
-#elif defined(Q_OS_WIN)
-    const QString suffix = "windows-x64.zip";
-#else
-    const QString suffix = "linux-x64.deb";
-#endif
+    const QString suffix = nativeSuffix();
     const QRegularExpression pattern("^t-launcher-qt-([0-9]+\\.[0-9]+\\.[0-9]+)-" +
                                      QRegularExpression::escape(suffix) + "$");
     for (auto value : releases) {

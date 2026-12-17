@@ -106,7 +106,10 @@ class Capture : public QPushButton {
             if (k->isAutoRepeat() || (k->key() >= Qt::Key_Shift && k->key() <= Qt::Key_Alt) ||
                 k->key() == Qt::Key_unknown)
                 return true;
-            if (assign(QKeySequence(k->keyCombination())))
+            auto chord = k->keyCombination();
+            if (k->key() == Qt::Key_Backtab)
+                chord = QKeyCombination(k->modifiers() | Qt::ShiftModifier, Qt::Key_Tab);
+            if (assign(QKeySequence(chord)))
                 reset();
             return true;
         }

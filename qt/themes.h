@@ -1,5 +1,6 @@
 #pragma once
 #include <QtWidgets>
+#include <cmath>
 namespace ui {
 inline QJsonArray palettes(QString key) {
     static const auto data = [] {

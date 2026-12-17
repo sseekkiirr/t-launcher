@@ -39,7 +39,7 @@ if(TL_CHECK)
 endif()
 find_package(Qt6 REQUIRED COMPONENTS Svg)
 target_link_libraries(terminal PRIVATE Qt6::Svg)
-qt_add_resources(terminal ui PREFIX "/" FILES icons.json themes.json workspace.qss)
+qt_add_resources(terminal ui PREFIX "/" FILES icons.json themes.json dropdown.svg tick.svg workspace.qss)
 # Qt 6.8 still requests the obsolete AGL framework on recent macOS SDKs.
 if(APPLE AND TARGET WrapOpenGL::WrapOpenGL)
   get_target_property(gl_libs WrapOpenGL::WrapOpenGL INTERFACE_LINK_LIBRARIES)
