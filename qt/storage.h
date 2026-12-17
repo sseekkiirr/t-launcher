@@ -1,5 +1,6 @@
 #pragma once
 #include <QtCore>
+#include <cstring>
 #ifndef Q_OS_WIN
 #include <sys/stat.h>
 #endif
@@ -127,15 +128,21 @@ class Sftp {
     }
     return b;
   }
-  Packet request(int type, QByteArray data, int expected = 101,
-                 int allow = -1) {
-    auto b = QByteArray(1, char(type)) + word(type == 1 ? 3 : ++serial) + data;
+  quint32 submit(int type, const QByteArray &data) {
+    check();
+    auto id = type == 1 ? 3 : ++serial;
+    auto b = QByteArray(1, char(type)) + word(id) + data;
     require(ssh.write(word(b.size()) + b) == b.size() + 4, "Ошибка записи SSH");
+    return id;
+  }
+  // SFTP replies can arrive out of order. Only accept outstanding IDs.
+  Packet receive(QSet<quint32> &ids, int expected, int allow, quint32 &id) {
     auto len = Packet{readExact(4)}.num();
     require(len >= 5 && len <= 4 * 1024 * 1024);
     Packet reply{readExact(len)};
     int tag = quint8(reply.take(1)[0]);
-    require(reply.num() == (type == 1 ? 3 : serial));
+    id = reply.num();
+    require(ids.remove(id));
     if (tag == 101) {
       auto status = reply.num();
       if (status == quint32(allow))
@@ -145,6 +152,12 @@ class Sftp {
     }
     require(tag == expected);
     return reply;
+  }
+  Packet request(int type, QByteArray data, int expected = 101,
+                 int allow = -1) {
+    QSet<quint32> ids{submit(type, data)};
+    quint32 id;
+    return receive(ids, expected, allow, id);
   }
 
 public:
@@ -227,14 +240,40 @@ public:
                      .string());
   }
   void close(QByteArray h) { request(4, h); }
+  static constexpr int block = 32768;
   QByteArray read(QByteArray h, qint64 pos, int n) {
-    auto b =
-        request(5, h + word(pos >> 32) + word(pos) + word(n), 103).string();
-    require(!b.isEmpty() && b.size() <= n);
-    return b;
+    QByteArray out(n, Qt::Uninitialized);
+    QMap<quint32, QPair<int, int>> ranges;
+    QSet<quint32> ids;
+    auto enqueue = [&](int start, int count) {
+      auto off = pos + start;
+      auto id = submit(5, h + word(off >> 32) + word(off) + word(count));
+      ranges.insert(id, {start, count});
+      ids.insert(id);
+    };
+    for (int i = 0; i < n; i += block)
+      enqueue(i, qMin(n - i, block));
+    while (!ids.isEmpty()) {
+      quint32 id;
+      auto b = receive(ids, 103, -1, id).string();
+      auto [start, count] = ranges.take(id);
+      require(!b.isEmpty() && b.size() <= count);
+      std::memcpy(out.data() + start, b.constData(), b.size());
+      if (b.size() < count)
+        enqueue(start + b.size(), count - b.size());
+    }
+    return out;
   }
-  void write(QByteArray h, qint64 pos, QByteArray data) {
-    request(6, h + word(pos >> 32) + word(pos) + field(data));
+  void write(QByteArray h, qint64 pos, const QByteArray &data) {
+    QSet<quint32> ids;
+    for (int i = 0; i < data.size(); i += block) {
+      auto off = pos + i;
+      ids.insert(submit(6, h + word(off >> 32) + word(off) +
+                               field(data.mid(i, block))));
+    }
+    quint32 id;
+    while (!ids.isEmpty())
+      receive(ids, 101, -1, id);
   }
 };
 class Storage {

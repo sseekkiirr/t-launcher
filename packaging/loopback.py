@@ -46,7 +46,7 @@ async def run(root, benchmark=None):
     async with asyncssh.listen(
         '127.0.0.1', 0, server_factory=TestServer, server_host_keys=[host_key],
         process_factory=probe,
-        sftp_factory=lambda chan: asyncssh.SFTPServer(chan, chroot=str(jail)),
+        sftp_factory=lambda chan: getattr(benchmark, 'sftp', asyncssh.SFTPServer)(chan, chroot=str(jail)),
     ) as listener:
         port = listener.get_port()
         hosts = root / 'hosts'

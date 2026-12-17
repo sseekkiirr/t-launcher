@@ -120,14 +120,14 @@ struct Copy {
           out(dst, item.tmp, true, item.offset);
       while (item.offset < item.info.size) {
         src.check();
-        auto b =
-            in.read(item.offset,
-                    int(qMin<qint64>(32768, item.info.size - item.offset)));
+        auto b = in.read(
+            item.offset,
+            int(qMin<qint64>(8 * Sftp::block, item.info.size - item.offset)));
         out.write(item.offset, b);
         item.offset += b.size();
         done += b.size();
         offsets[item.key] = item.offset;
-        if (timer.elapsed() >= 120 || done == total)
+        if (done == b.size() || timer.elapsed() >= 120 || done == total)
           publish();
       }
       in.close();

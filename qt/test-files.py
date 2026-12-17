@@ -1,5 +1,6 @@
 """Exercise the native helper over real SFTP inside a GitHub runner."""
 import asyncio
+import asyncssh
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,27 @@ if os.environ.get('GITHUB_ACTIONS') != 'true':
 
 
 class Test:
+    disconnected = False
+    resume_offset = None
+
+    def sftp(self, chan, **kwargs):
+        test = self
+
+        class InterruptOnce(asyncssh.SFTPServer):
+            first = True
+
+            def write(self, file_obj, offset, data):
+                if not test.disconnected and offset >= 524288:
+                    test.disconnected = True
+                    chan.get_connection().abort()
+                    raise asyncssh.SFTPFailure('Test disconnect')
+                if self.first and test.disconnected and test.resume_offset is None:
+                    test.resume_offset = offset
+                self.first = False
+                return super().write(file_obj, offset, data)
+
+        return InterruptOnce(chan, **kwargs)
+
     async def session(self, proc):
         proc.exit(1)
 
@@ -18,7 +40,7 @@ class Test:
         client = await asyncio.create_subprocess_exec(
             'build/tl-files', str(root),
             env=dict(os.environ, TL_TEST_PORT=str(port), TL_TEST_CONFIG=str(root/'config')),
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         seq = conflicts = 0
 
         def send(method, *args):
@@ -30,14 +52,22 @@ class Test:
 
         async def call(method, *args):
             nonlocal conflicts
+            resumed = False
             key = send(method, *args)
             while True:
                 raw = await asyncio.wait_for(client.stdout.readline(), 20)
-                assert raw, 'File worker stopped'
+                if not raw:
+                    status = await client.wait()
+                    errors = (await client.stderr.read()).decode(errors='replace')
+                    raise RuntimeError(f'{method} #{key}, exit {status}: {errors[-350:]}')
                 msg = json.loads(raw)
                 if 'error' in msg:
                     raise RuntimeError(msg['error'])
                 data = msg.get('data', {})
+                if data.get('phase') == 'interrupted' and self.disconnected and not resumed:
+                    resumed = True
+                    send('resumeTransfer', data['job'])
+                    continue
                 if data.get('phase') in ('failed', 'interrupted'):
                     raise RuntimeError(str(data))
                 if msg.get('event') == 'conflict':
@@ -53,9 +83,10 @@ class Test:
             folder.mkdir()
             (folder/'empty').mkdir()
             for name in ['one', 'two']:
-                (folder/name).write_bytes(os.urandom(120000))
+                (folder/name).write_bytes(os.urandom(1100001))
             for _ in range(2):
                 await call('transfer', 'p', True, str(folder), '/', folder.name, False, True)
+            assert self.resume_offset == 524288, self.resume_offset
             assert conflicts == 1, 'Expected exactly one apply-to-all decision'
             listing = await call('files', 'p', 'list', '/test folder')
             assert len(listing['items']) == 3
