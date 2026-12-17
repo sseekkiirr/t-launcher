@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=t-launcher Qt
+Exec=t-launcher-qt
+Icon=t-launcher-qt
+Terminal=false
+Categories=System;TerminalEmulator;

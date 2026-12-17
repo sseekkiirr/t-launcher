@@ -32,3 +32,10 @@ QTabBar {qproperty-drawBase:0}
 QTabBar::tab {padding:6px 10px}
 QPushButton#closeTab {padding:2px;border-radius:4px}
 QFrame#card QLabel#title {font-size:14px;font-weight:bold}
+QListWidget {background:#14171d; border:none; padding:4px;outline:none;}
+QListWidget::item {padding:6px;border-radius:4px}
+QListWidget::item:hover {background:#222a35}
+QListWidget::item:selected {background:#28435f;color:#eff6ff}
+QHeaderView::section {background:#1e222a;color:#9eabc1;border:0;padding:5px}
+QProgressBar {border:0;background:#202630;text-align:center;border-radius:4px}
+QProgressBar::chunk {background:#315678;border-radius:4px}

@@ -80,9 +80,9 @@ for points in [16, 32, 128, 256, 512] {
 }
 if CommandLine.arguments.count > 2 {
     let file = URL(fileURLWithPath: CommandLine.arguments[2])
-    try render(width: 1024, transparent: true, file: file)
+    try render(width: 1024, transparent: false, file: file)
 }
 if CommandLine.arguments.count > 3 {
     let file = URL(fileURLWithPath: CommandLine.arguments[3])
-    try render(width: 256, transparent: true, file: file)
+    try render(width: 256, transparent: false, file: file)
 }

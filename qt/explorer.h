@@ -1,0 +1,297 @@
+#pragma once
+#include "file-bridge.h"
+
+namespace ui {
+class FileList : public QListWidget {
+    static constexpr auto mime = "application/x-t-launcher-files";
+    bool accepts(QDropEvent *e) const {
+        auto src = dynamic_cast<FileList *>(e->source());
+        return src && src->scope == scope && src->isVisible() && !directory.isEmpty() &&
+               e->mimeData()->hasFormat(mime);
+    }
+    void dragEnterEvent(QDragEnterEvent *e) override {
+        if (accepts(e))
+            e->acceptProposedAction();
+    }
+    void dragMoveEvent(QDragMoveEvent *e) override {
+        if (!accepts(e))
+            return;
+        auto pos = e->position().toPoint();
+        if (pos.y() < 22)
+            verticalScrollBar()->triggerAction(QAbstractSlider::SliderSingleStepSub);
+        if (pos.y() > viewport()->height() - 22)
+            verticalScrollBar()->triggerAction(QAbstractSlider::SliderSingleStepAdd);
+        e->acceptProposedAction();
+    }
+    void startDrag(Qt::DropActions) override {
+        Arr files;
+        for (auto item : selectedItems())
+            files.append(item->data(Qt::UserRole).toJsonObject());
+        if (files.isEmpty())
+            return;
+        QDrag drag(this);
+        auto data = new QMimeData;
+        data->setData(
+            mime,
+            QJsonDocument(Obj{{"local", local}, {"files", files}}).toJson(QJsonDocument::Compact));
+        drag.setMimeData(data);
+        drag.exec(Qt::CopyAction);
+    }
+    void dropEvent(QDropEvent *e) override {
+        if (!accepts(e))
+            return;
+        auto data = QJsonDocument::fromJson(e->mimeData()->data(mime)).object();
+        QString dest = directory;
+        auto target = itemAt(e->position().toPoint());
+        if (target) {
+            auto item = target->data(Qt::UserRole).toJsonObject();
+            if (item["dir"].toBool())
+                dest = str(item, "path");
+        }
+        copy(data["local"].toBool(), data["files"].toArray(), dest);
+        e->acceptProposedAction();
+    }
+
+  public:
+    QObject *scope = nullptr;
+    QString directory;
+    bool local = true;
+    std::function<void(bool, Arr, QString)> copy;
+    FileList() {
+        setSelectionMode(ExtendedSelection);
+        setDragDropMode(DragDrop);
+        setDefaultDropAction(Qt::CopyAction);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setTextElideMode(Qt::ElideMiddle);
+        setUniformItemSizes(true);
+        setContextMenuPolicy(Qt::CustomContextMenu);
+    }
+};
+
+class Explorer : public QWidget {
+    FileBridge *service;
+    Obj project;
+    QSplitter *split = new QSplitter;
+    QPushButton *two = nullptr;
+    struct Pane {
+        FileList *list = new FileList;
+        QWidget *container = new QWidget;
+        QLabel *message = label("", "muted");
+        QPushButton *location = nullptr, *up = nullptr, *open = nullptr;
+        QLineEdit *address = new QLineEdit;
+        QString parent;
+        int serial = 0;
+        bool deferred = false;
+        QString folder() const { return list->directory.isEmpty() ? address->text() : list->directory; }
+    } panes[2];
+    bool started = false;
+    QString endpoint(Pane &p) { return p.list->local ? QString() : str(project, "id"); }
+    void context(int i, Obj item) {
+        auto &p = panes[i];
+        auto name = str(item, "name"), path = str(item, "path");
+        if (path.isEmpty())
+            return;
+        auto serial = p.serial;
+        QMenu menu(this);
+        if (item["dir"].toBool())
+            menu.addAction(icon("Shell"), "Открыть путь в терминале", [=] {
+                if (serial == panes[i].serial)
+                    openPath(path, panes[i].list->local);
+            });
+        if (!name.isEmpty())
+            menu.addAction(icon("Trash2", "#ff99bd"), "Удалить", [=] {
+                auto &pane = panes[i];
+                auto dir = pane.list->directory;
+                auto id = endpoint(pane);
+                if (serial != pane.serial || dir.isEmpty())
+                    return;
+                QMessageBox confirm(QMessageBox::Warning, "Удаление", "",
+                                    QMessageBox::Yes | QMessageBox::Cancel, this);
+                confirm.setTextFormat(Qt::PlainText);
+                confirm.setText("Удалить навсегда" +
+                                QString(item["dir"].toBool() ? " вместе с содержимым" : "") + "?\n" +
+                                (pane.list->local ? "Локально" : str(project, "host")) + " · " + path);
+                confirm.setDefaultButton(QMessageBox::Cancel);
+                if (confirm.exec() != QMessageBox::Yes || serial != pane.serial)
+                    return;
+                service->call("files", {id, "delete", dir, "", name},
+                              [self = QPointer<Explorer>(this)](Obj, QString error) {
+                                  if (!self)
+                                      return;
+                                  if (!error.isEmpty())
+                                      QMessageBox::warning(self, "Удаление", error);
+                                  self->refresh();
+                              });
+            });
+        menu.exec(QCursor::pos());
+    }
+    void location(int i, bool local, QString folder, bool defer) {
+        auto &p = panes[i];
+        ++p.serial;
+        p.list->local = local;
+        p.list->directory.clear();
+        p.list->clear();
+        p.address->setText(folder);
+        p.location->setText(local ? "Локально" : "SSH");
+        p.location->setVisible(!str(project, "host").isEmpty());
+        p.deferred = defer;
+        p.up->setEnabled(false);
+        p.message->hide();
+        p.open->setVisible(defer);
+    }
+    void build(int i, Obj saved) {
+        auto &p = panes[i];
+        auto layout = new QVBoxLayout(p.container);
+        layout->setContentsMargins(8, 5, 8, 0);
+        auto bar = row(layout);
+        p.location = button("", "Переключить расположение", [this, i] {
+            auto local = !panes[i].list->local;
+            location(i, local, local ? "~" : str(project, "folder"), false);
+            load(i);
+        });
+        bar->addWidget(p.location);
+        p.up = button("ArrowUp", "На уровень выше", [this, i] { load(i, panes[i].parent); });
+        bar->addWidget(p.up);
+        p.address->setMinimumWidth(60);
+        p.address->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(p.address, &QLineEdit::returnPressed, this, [this, i] { load(i); });
+        connect(p.address, &QWidget::customContextMenuRequested, this,
+                [this, i] { context(i, {{"path", panes[i].address->text()}, {"dir", true}}); });
+        bar->addWidget(p.address, 1);
+        bar->addWidget(button("RefreshCw", "Обновить", [this, i] { load(i); }));
+        p.open = button(
+            "Plug", "Открыть файлы по SSH", [this, i] { load(i); },
+            "Открыть файлы по SSH · " + str(project, "host"));
+        layout->addWidget(p.open);
+        p.message->setWordWrap(true);
+        layout->addWidget(p.message);
+        layout->addWidget(p.list, 1);
+        p.list->scope = this;
+        p.list->copy = [this, i](bool from, Arr files, QString dir) {
+            for (auto v : files) {
+                auto f = v.toObject();
+                service->call("transfer", {str(project, "id"), from, f["path"], dir, f["name"],
+                                           panes[i].list->local, f["dir"]});
+            }
+        };
+        connect(p.list, &QListWidget::itemDoubleClicked, this, [this, i](QListWidgetItem *item) {
+            auto f = item->data(Qt::UserRole).toJsonObject();
+            if (f["dir"].toBool())
+                load(i, str(f, "path"));
+        });
+        connect(p.list, &QWidget::customContextMenuRequested, this, [this, i](QPoint pos) {
+            if (auto item = panes[i].list->itemAt(pos))
+                context(i, item->data(Qt::UserRole).toJsonObject());
+        });
+        bool remoteProject = !str(project, "host").isEmpty();
+        bool local = !remoteProject || saved["local"].toBool(i == 1);
+        QString folder = str(saved, "folder");
+        if (folder.isEmpty())
+            folder = (remoteProject && local) ? "~" : str(project, "folder");
+        location(i, local, folder.isEmpty() ? "~" : folder, !local && !saved.isEmpty());
+        split->addWidget(p.container);
+    }
+
+  public:
+    std::function<void(QString, bool)> openPath;
+    Explorer(FileBridge *bridge, Obj p, Obj saved) : service(bridge), project(p) {
+        auto box = new QVBoxLayout(this);
+        box->setContentsMargins(10, 0, 10, 5);
+        auto tools = row(box);
+        tools->addStretch();
+        two = button(
+            "Columns2", "Две панели",
+            [this] {
+                panes[1].container->setVisible(two->isChecked());
+                if (two->isChecked() && !panes[1].deferred && panes[1].list->directory.isEmpty())
+                    load(1);
+            },
+            "Две панели");
+        two->setCheckable(true);
+        two->setChecked(saved["two"].toBool(true));
+        tools->addWidget(two);
+        split->setChildrenCollapsible(false);
+        split->setHandleWidth(3);
+        auto panels = saved["panels"].toArray();
+        for (int i = 0; i < 2; i++)
+            build(i, i < panels.size() ? panels.at(i).toObject() : Obj{});
+        box->addWidget(split, 1);
+        split->setSizes({500, 500});
+        split->restoreState(QByteArray::fromBase64(str(saved, "split").toLatin1()));
+        panes[1].container->setVisible(two->isChecked());
+    }
+    Obj view() const {
+        Arr panels;
+        for (auto &p : panes)
+            panels.append(Obj{{"local", p.list->local}, {"folder", p.folder()}});
+        return {{"two", two->isChecked()},
+                {"panels", panels},
+                {"split", QString::fromLatin1(split->saveState().toBase64())}};
+    }
+    void begin() {
+        if (started)
+            return;
+        started = true;
+        if (!panes[0].deferred)
+            load(0);
+        if (two->isChecked() && !panes[1].deferred)
+            load(1);
+    }
+    void refresh() {
+        for (int i = 0; i < 2; i++) {
+            auto &p = panes[i];
+            if (!p.deferred && !p.list->directory.isEmpty() && p.address->text() == p.list->directory)
+                load(i);
+        }
+    }
+    void load(int i, QString path = {}) {
+        auto &p = panes[i];
+        if (path.isEmpty())
+            path = p.address->text();
+        int serial = ++p.serial;
+        p.open->hide();
+        p.deferred = false;
+        p.message->setText("Загрузка…");
+        p.message->show();
+        p.address->setText(path);
+        p.list->clear();
+        p.list->directory.clear();
+        p.up->setEnabled(false);
+        service->call("files", {endpoint(p), "list", path},
+                      [self = QPointer<Explorer>(this), i, serial](Obj result, QString error) {
+                          if (!self)
+                              return;
+                          auto &p = self->panes[i];
+                          if (serial != p.serial)
+                              return;
+                          if (!error.isEmpty()) {
+                              p.message->setText(error);
+                              return;
+                          }
+                          p.message->hide();
+                          p.list->directory = str(result, "path");
+                          p.address->setText(p.list->directory);
+                          p.address->setCursorPosition(p.address->text().size());
+                          p.parent = str(result, "parent");
+                          p.up->setEnabled(!p.parent.isEmpty() && p.parent != p.list->directory);
+                          QList<Obj> sorted;
+                          for (auto v : result["items"].toArray())
+                              sorted.append(v.toObject());
+                          std::sort(sorted.begin(), sorted.end(), [](const Obj &a, const Obj &b) {
+                              bool dir = a["dir"].toBool();
+                              return dir != b["dir"].toBool()
+                                         ? dir
+                                         : QString::localeAwareCompare(str(a, "name"), str(b, "name")) <
+                                               0;
+                          });
+                          auto folder = icon("Folder", "#88c7ff"), file = icon("File");
+                          for (auto f : sorted) {
+                              auto n = new QListWidgetItem(f["dir"].toBool() ? folder : file,
+                                                           str(f, "name"), p.list);
+                              n->setData(Qt::UserRole, f);
+                              n->setToolTip(str(f, "path").toHtmlEscaped());
+                          }
+                      });
+    }
+};
+} // namespace ui

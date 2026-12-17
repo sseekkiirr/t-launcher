@@ -1,8 +1,40 @@
 #pragma once
-#include "widgets.h"
+#include "explorer.h"
+#include "transfers.h"
 
 namespace ui {
 class Workspace : public QWidget {
+    FileBridge *service = nullptr;
+    QStackedWidget *pages = new QStackedWidget;
+    QHash<QString, Explorer *> explorers;
+    QHash<QString, bool> exploring;
+    QPushButton *filesButton = nullptr, *commandsButton = nullptr;
+    void showFiles(bool on) {
+        auto p = current();
+        exploring[active] = on;
+        filesButton->setChecked(on);
+        commandsButton->setChecked(!on);
+        if (!on) {
+            pages->setCurrentIndex(0);
+            return;
+        }
+        auto explorer = explorers.value(active);
+        if (!explorer) {
+            auto saved = p["rememberLayout"].toBool() ? p["qtExplorer"].toObject() : Obj{};
+            explorer = new Explorer(service, p, saved);
+            explorer->openPath = [this, key = active](QString path, bool local) {
+                if (active != key)
+                    return;
+                if (mode == "small")
+                    layoutMode("");
+                addTab(terminals[active], {}, path, local);
+            };
+            explorers[active] = explorer;
+            pages->addWidget(explorer);
+        }
+        pages->setCurrentWidget(explorer);
+        explorer->begin();
+    }
     QString file, active, selected, expanded;
     Obj db;
     Arr projects, cards;
@@ -111,6 +143,7 @@ class Workspace : public QWidget {
     void save() {
         if (loading || active.isEmpty())
             return;
+        service->sync(projects);
         db["active"] = active;
         db["projects"] = projects;
         db["cards"] = cards;
@@ -121,9 +154,14 @@ class Workspace : public QWidget {
         if (!out.open(QFile::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit())
             QMessageBox::warning(this, "t-launcher", "Не удалось сохранить настройки в " + file);
     }
+    ~Workspace() override {
+        if (service)
+            service->shutdown();
+    }
     void closeEvent(QCloseEvent *) override {
         remember();
         save();
+        service->shutdown();
     }
     void remember() {
         auto p = current();
@@ -136,6 +174,9 @@ class Workspace : public QWidget {
         p["qtTabs"] = names;
         p["qtIndex"] = t->currentIndex();
         if (p["rememberLayout"].toBool()) {
+            p["qtExploring"] = exploring.value(active);
+            if (auto e = explorers.value(active))
+                p["qtExplorer"] = e->view();
             p["qtGroup"] = selected;
             p["qtMode"] = mode;
             if (mode.isEmpty())
@@ -161,13 +202,15 @@ class Workspace : public QWidget {
         if (i < 0 || tabs != sessions->currentWidget() || loading)
             return;
         auto p = current();
-        auto host = str(p, "host");
-        plug->setVisible(!host.isEmpty());
         auto page = static_cast<QStackedWidget *>(tabs->widget(i));
+        auto host = page->property("local").toBool() ? QString() : str(p, "host");
+        plug->setVisible(!host.isEmpty());
         plug->setEnabled(page->count() == 1 || page->currentWidget()->property("closed").toBool());
         if (page->count() > 1 || (!host.isEmpty() && !connectRemote))
             return;
-        auto folder = str(p, "folder");
+        auto folder = page->property("folder").toString();
+        if (folder.isEmpty())
+            folder = str(p, "folder");
         QStringList args;
         QString marker;
         if (host.isEmpty()) {
@@ -226,13 +269,15 @@ class Workspace : public QWidget {
         };
         terminal->setFocus();
     }
-    void addTab(QTabWidget *tabs, QString name = {}) {
+    void addTab(QTabWidget *tabs, QString name = {}, QString folder = {}, bool local = false) {
         auto page = new QStackedWidget;
+        page->setProperty("folder", folder);
+        page->setProperty("local", local);
         auto hint = label("Нажмите «Подключиться», чтобы начать сеанс SSH.", "muted");
         hint->setAlignment(Qt::AlignCenter);
         page->addWidget(hint);
         if (name.isEmpty())
-            name = (str(current(), "host").isEmpty() ? "Терминал " : "SSH ") +
+            name = (local || str(current(), "host").isEmpty() ? "Терминал " : "SSH ") +
                    QString::number(tabs->count() + 1);
         int i = tabs->addTab(page, name);
         auto closeButton = button("X", "Закрыть вкладку", [tabs, page] {
@@ -245,7 +290,7 @@ class Workspace : public QWidget {
         tabs->tabBar()->setTabButton(i, QTabBar::RightSide, closeButton);
         tabs->setCurrentIndex(i);
         if (!loading)
-            launch(tabs, i, current()["autoConnect"].toBool());
+            launch(tabs, i, !folder.isEmpty() || current()["autoConnect"].toBool());
     }
     QTabWidget *makeTabs() {
         auto tabs = new QTabWidget;
@@ -321,6 +366,8 @@ class Workspace : public QWidget {
         filters->button(0)->setChecked(true);
         search->clear();
         loading = false;
+        service->sync(projects);
+        showFiles(exploring.value(active, p["rememberLayout"].toBool() && p["qtExploring"].toBool()));
         refresh();
         layoutMode(p["rememberLayout"].toBool() ? str(p, "qtMode") : "");
         launch(t, t->currentIndex(), p["autoConnect"].toBool());
@@ -561,6 +608,17 @@ class Workspace : public QWidget {
                     auto old = terminals.take(uid);
                     sessions->removeWidget(old);
                     old->deleteLater();
+                }
+                if (reset || !rememberView->isChecked()) {
+                    item.remove("qtExplorer");
+                    item.remove("qtExploring");
+                }
+                if (reset) {
+                    exploring.remove(uid);
+                    if (auto e = explorers.take(uid)) {
+                        pages->removeWidget(e);
+                        e->deleteLater();
+                    }
                 }
                 if (remove) {
                     for (int i = cards.size() - 1; i >= 0; --i)
@@ -964,7 +1022,7 @@ class Workspace : public QWidget {
     Workspace(QString dir, bool test) : file(dir + "/projects.json") {
         setObjectName("window");
         setWindowTitle("t-launcher");
-        setWindowIcon(icon("Rocket", "#88c7ff"));
+        setWindowIcon(QIcon(":/rocket.png"));
         setStyleSheet(QString::fromUtf8(resource("workspace.qss")));
         setMinimumSize(850, 520);
         resize(1320, 820);
@@ -995,7 +1053,15 @@ class Workspace : public QWidget {
             }
         auto base = new QVBoxLayout(this);
         base->setContentsMargins(0, 0, 0, 0);
-        base->addWidget(outer);
+        base->setSpacing(0);
+        base->addWidget(outer, 1);
+        service = new FileBridge(this, dir);
+        auto transfers = new TransferBar(service);
+        transfers->refresh = [this] {
+            if (auto e = explorers.value(active))
+                e->refresh();
+        };
+        base->addWidget(transfers);
         for (auto split : {outer, horizontal, vertical}) {
             split->setHandleWidth(2);
             split->setChildrenCollapsible(false);
@@ -1056,6 +1122,19 @@ class Workspace : public QWidget {
         header->addWidget(plug);
         header->addWidget(
             button("Settings", "Настройки проекта", [this] { edit("projects", current()); }));
+        auto workspace = new QWidget;
+        auto stack = new QVBoxLayout(workspace);
+        stack->setContentsMargins(0, 0, 0, 0);
+        auto switcher = row(stack);
+        switcher->setContentsMargins(18, 0, 18, 0);
+        commandsButton = button("Shell", "Команды", [this] { showFiles(false); }, "Команды");
+        filesButton = button("Folder", "Проводник", [this] { showFiles(true); }, "Проводник");
+        for (auto b : {commandsButton, filesButton}) {
+            b->setCheckable(true);
+            switcher->addWidget(b);
+        }
+        switcher->addStretch();
+        stack->addWidget(pages, 1);
         rightBox->addWidget(vertical, 1);
         auto area = new QWidget;
         auto commands = new QVBoxLayout(area);
@@ -1094,7 +1173,8 @@ class Workspace : public QWidget {
         scroll->setWidgetResizable(true);
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         scroll->viewport()->installEventFilter(this);
-        vertical->addWidget(area);
+        pages->addWidget(area);
+        vertical->addWidget(workspace);
         vertical->addWidget(sessions);
         outer->addWidget(right);
         outer->setStretchFactor(1, 1);
@@ -1123,6 +1203,14 @@ class Workspace : public QWidget {
         shortcut("Ctrl+Tab", [this] {
             auto t = terminals[active];
             t->setCurrentIndex((t->currentIndex() + 1) % t->count());
+        });
+        shortcut("Ctrl+1", [this] {
+            if (mode != "full")
+                showFiles(false);
+        });
+        shortcut("Ctrl+2", [this] {
+            if (mode != "full")
+                showFiles(true);
         });
         auto last = str(db, "active");
         activate(find(projects, last).isEmpty() ? projects.first()["id"].toString() : last);
@@ -1175,7 +1263,8 @@ class Workspace : public QWidget {
         item["groupId"] = uid;
         item["group"] = "Build";
         item["code"] = QString("cd /home/sekir/docker/") + QString(400, 'x') + "\nline2\nline3\nline4";
-        item["desc"] = QString("Проверить рабочую папку и подготовить окружение перед запуском команды");
+        item["desc"] =
+            QString("Проверить рабочую папку и подготовить окружение перед запуском команды");
         cards[0] = item;
         auto second = cards.at(1).toObject();
         second.remove("desc");
@@ -1187,8 +1276,9 @@ class Workspace : public QWidget {
         if (!first || first->property("tint").toString() != "#ff99bd")
             return 3;
         auto rowCards = scroll->widget()->findChildren<QFrame *>("card");
-        if (columns > 1 && (first->height() != rowCards[1]->height() ||
-            first->findChild<QFrame *>("code")->y() != rowCards[1]->findChild<QFrame *>("code")->y()))
+        if (columns > 1 &&
+            (first->height() != rowCards[1]->height() ||
+             first->findChild<QFrame *>("code")->y() != rowCards[1]->findChild<QFrame *>("code")->y()))
             return 13;
         auto shot = qEnvironmentVariable("TL_SHOT");
         if (!shot.isEmpty())
@@ -1215,7 +1305,65 @@ class Workspace : public QWidget {
         save();
         if (current()["qtTabs"].toArray().at(0).toString() != "Test")
             return 5;
+        // Exercise real Qt panes and the same private worker used in packaged builds.
+        auto root = QFileInfo(file).absolutePath();
+        QDir dir(root);
+        dir.mkpath("left/nested");
+        dir.mkpath("right");
+        QFile source(root + "/left/nested/sample.txt");
+        if (!source.open(QFile::WriteOnly) || source.write("sample") != 6)
+            return 14;
+        source.close();
+        auto fixture = current();
+        fixture["rememberLayout"] = true;
+        fixture["folder"] = root + "/left";
+        put(projects, fixture);
+        showFiles(true);
+        auto browser = explorers[active];
+        browser->load(1, root + "/right");
+        auto until = [&](auto ready) {
+            QElapsedTimer clock;
+            clock.start();
+            while (clock.elapsed() < 10000) {
+                QApplication::processEvents();
+                if (ready())
+                    return true;
+                QThread::msleep(15);
+            }
+            return false;
+        };
+        auto lists = browser->findChildren<QListWidget *>();
+        if (lists.size() != 2)
+            return 15;
+        FileList *left = nullptr, *right = nullptr;
+        if (!until([&] {
+                for (auto list : lists) {
+                    auto pane = static_cast<FileList *>(list);
+                    if (pane->directory.endsWith("/left"))
+                        left = pane;
+                    if (pane->directory.endsWith("/right"))
+                        right = pane;
+                }
+                return left && right && left->count() == 1;
+            }))
+            return 16;
+        right->copy(true, {left->item(0)->data(Qt::UserRole).toJsonObject()}, right->directory);
+        if (!until([&] {
+                return right->count() == 1 && QFile::exists(root + "/right/nested/sample.txt");
+            }))
+            return 17;
+        if (!shot.isEmpty())
+            grab().save(shot + ".files.png");
+        browser->openPath(left->directory, true);
+        if (t->count() != 3 || !t->currentWidget()->property("local").toBool())
+            return 18;
+        t->setCurrentIndex(0);
+        remember();
+        save();
+        service->shutdown();
         Workspace reopened(QFileInfo(file).absolutePath(), true);
+        if (!reopened.exploring.value(active) || !reopened.explorers.contains(active))
+            return 19;
         if (reopened.active != active || reopened.terminals[active]->currentWidget() == nullptr ||
             reopened.terminals[active]->tabText(reopened.terminals[active]->currentIndex()) != "Test")
             return 10;
