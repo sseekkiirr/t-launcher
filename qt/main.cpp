@@ -361,6 +361,17 @@ int main(int argc,char **argv) {
 #if defined(TL_CHECK) && defined(Q_OS_LINUX)
     if(args.value(0)=="--sudo-check") return checkSudo();
 #endif
+    if (args.value(0) == "--update-check") {
+        QWidget context;
+        ui::checkUpdates(&context, [&](ui::Release r, QString error) {
+            if (!error.isEmpty())
+                qWarning().noquote() << error;
+            else
+                qInfo() << r.version << r.package << r.bytes << r.hash.toHex();
+            app.exit(error.isEmpty() ? 0 : 1);
+        });
+        return app.exec();
+    }
     bool safety=args.value(0)=="--safety-check";
     bool groups=args.value(0)=="--group-check";
     bool layout=args.value(0)=="--layout-check";

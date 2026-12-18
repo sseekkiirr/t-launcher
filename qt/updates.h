@@ -50,17 +50,98 @@ inline Release nativeRelease(const Arr &releases) {
     }
     return best;
 }
-inline void checkUpdates(QWidget *context, std::function<void(Release, bool)> result) {
+inline QByteArray packageHash(const QByteArray &manifest, const QString &file) {
+    QByteArray digest;
+    for (auto line : manifest.split('\n')) {
+        line = line.trimmed();
+        if (line.mid(64) != "  " + file.toUtf8())
+            continue;
+        if (!digest.isEmpty() || !QRegularExpression("^[a-fA-F0-9]{64}$")
+                                      .match(QString::fromLatin1(line.left(64))).hasMatch())
+            return {};
+        digest = QByteArray::fromHex(line.left(64));
+    }
+    return digest;
+}
+
+using UpdateResult = std::function<void(Release, QString)>;
+inline void releaseRequest(QNetworkAccessManager *manager, QUrl url, bool head,
+                           std::function<void(QNetworkReply *)> done, int redirects = 5) {
+    QNetworkRequest request(url);
+    request.setRawHeader("User-Agent", "t-launcher-qt");
+    request.setTransferTimeout(15000);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    auto reply = head ? manager->head(request) : manager->get(request);
+    QObject::connect(reply, &QIODevice::readyRead, manager, [reply] {
+        if (reply->bytesAvailable() > 65536)
+            reply->abort();
+    });
+    QObject::connect(reply, &QNetworkReply::finished, manager, [=] {
+        reply->deleteLater();
+        auto next = reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
+        if (redirects && !next.isEmpty() && downloadSite(url.resolved(next)))
+            return releaseRequest(manager, url.resolved(next), head, done, redirects - 1);
+        done(reply);
+    });
+}
+
+// GitHub's public release URLs remain available when the REST quota runs out.
+inline void publicRelease(QNetworkAccessManager *manager, QString error, UpdateResult done) {
+    const QString base = "https://github.com/sseekkiirr/t-launcher/releases/";
+    releaseRequest(manager, QUrl(base + "latest"), true, [=](QNetworkReply *latest) {
+        const auto target = latest->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
+        const auto tag = target.fileName();
+        if (latest->error() || target != QUrl(base + "tag/" + tag) ||
+            !QRegularExpression("^v[0-9]+[.][0-9]+[.][0-9]+$").match(tag).hasMatch())
+            return done({}, error);
+        const auto version = tag.mid(1);
+        if (QVersionNumber::fromString(version) <= QVersionNumber::fromString(TL_RELEASE))
+            return done({}, {});
+        const auto prefix = base + "download/" + tag + "/";
+        const auto file = "t-launcher-qt-" + version + "-" + nativeSuffix();
+        releaseRequest(manager, QUrl(prefix + "SHA256SUMS"), false, [=](QNetworkReply *sums) {
+            const auto hash = packageHash(sums->readAll(), file);
+            if (sums->error() || sums->attribute(QNetworkRequest::HttpStatusCodeAttribute) != 200 ||
+                hash.size() != 32)
+                return done({}, error);
+            QUrl package(prefix + file);
+            releaseRequest(manager, package, true, [=](QNetworkReply *asset) {
+                auto size = asset->header(QNetworkRequest::ContentLengthHeader).toLongLong();
+                if (asset->error() || asset->attribute(QNetworkRequest::HttpStatusCodeAttribute) != 200 ||
+                    size <= 0 || size > 512 * 1024 * 1024)
+                    return done({}, error);
+                done({version, target, package, hash, size}, {});
+            });
+        });
+    }, 0);
+}
+
+inline void checkUpdates(QWidget *context, UpdateResult result) {
     auto manager = new QNetworkAccessManager(context);
+    auto done = [=](Release r, QString error) {
+        manager->deleteLater();
+        result(r, error);
+    };
     QNetworkRequest request(QUrl("https://api.github.com/repos/sseekkiirr/t-launcher/releases"));
     request.setRawHeader("User-Agent", "t-launcher-qt");
     request.setTransferTimeout(15000);
     auto reply = manager->get(request);
     QObject::connect(reply, &QNetworkReply::finished, context, [=] {
         auto data = QJsonDocument::fromJson(reply->readAll());
-        manager->deleteLater();
-        result(nativeRelease(data.array()),
-               reply->error() == QNetworkReply::NoError && data.isArray());
+        if (!reply->error() && data.isArray())
+            return done(nativeRelease(data.array()), {});
+        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString error = "Не удалось проверить обновления. ";
+        if (code == 429 || (code == 403 && reply->rawHeader("X-RateLimit-Remaining") == "0")) {
+            error += "Исчерпан лимит запросов GitHub.";
+            const auto reset = reply->rawHeader("X-RateLimit-Reset").toLongLong();
+            if (reset > QDateTime::currentSecsSinceEpoch())
+                error += " Повторите после " + QDateTime::fromSecsSinceEpoch(reset).toString("HH:mm:ss") + ".";
+        } else if (code >= 400)
+            error += "GitHub вернул HTTP " + QString::number(code) + ".";
+        else
+            error += reply->error() ? reply->errorString() : QString("Некорректный ответ GitHub.");
+        publicRelease(manager, error, done);
     });
 }
 #ifdef Q_OS_MACOS
@@ -165,14 +246,14 @@ inline void aboutQtBuild(QWidget *parent, bool automatic, std::function<void(boo
         link->hide();
         install->hide();
         status->setText("Проверяем GitHub…");
-        checkUpdates(&dialog, [=](Release r, bool ok) {
+        checkUpdates(&dialog, [=](Release r, QString error) {
             update->setEnabled(true);
             *selected = r;
             bool packaged = !installTarget().isEmpty();
             install->setVisible(!r.package.isEmpty() && packaged);
-            link->setVisible(!r.url.isEmpty());
-            link->setProperty("release", r.url);
-            status->setText(!ok ? "Не удалось проверить обновления. Проверьте доступ к GitHub."
+            link->setVisible(!error.isEmpty() || !r.url.isEmpty());
+            link->setProperty("release", error.isEmpty() ? r.url : QUrl("https://github.com/sseekkiirr/t-launcher/releases/latest"));
+            status->setText(!error.isEmpty() ? error
                             : r.url.isEmpty()
                                 ? QString("Новых совместимых выпусков Qt нет.")
                                 : "Доступна версия " + r.version +

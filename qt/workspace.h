@@ -1908,8 +1908,8 @@ class Workspace : public QWidget {
         }
 #endif
         if (!test && db.value("checkOnStartup").toBool(true)) {
-            checkUpdates(this, [this, header](Release r, bool ok) {
-                if (ok && !r.url.isEmpty() && db.value("checkOnStartup").toBool(true)) {
+            checkUpdates(this, [this, header](Release r, QString error) {
+                if (error.isEmpty() && !r.url.isEmpty() && db.value("checkOnStartup").toBool(true)) {
                     auto notice = button(
                         "", "Доступна версия " + r.version, [this] { about(this, true); },
                         "Обновление " + r.version);
@@ -1986,6 +1986,12 @@ class Workspace : public QWidget {
         auto digest=QCryptographicHash::hash("abc",QCryptographicHash::Sha256);
         if(!package.verified(3,digest)||package.verified(4,digest)||package.verified(3,QByteArray(32,0))||
            downloadSite(QUrl("https://github.com.invalid/test"))||downloadSite(QUrl("http://github.com/test")))return 34;
+        const auto fileName = package.package.fileName();
+        const auto line = digest.toHex() + "  " + fileName.toUtf8() + "\n";
+        if (packageHash(line, fileName) != digest || !packageHash(line + line, fileName).isEmpty() ||
+            !packageHash(line, fileName + ".other").isEmpty() ||
+            !packageHash("z" + line.mid(1), fileName).isEmpty())
+            return 145;
         auto shotSettings = qEnvironmentVariable("TL_SHOT");
         bool checked = false;
         QTimer::singleShot(0, this, [&] {
