@@ -20,6 +20,48 @@ inline int ui::Workspace::checkLayout() {
         tabs->tabBarDoubleClicked(index);
     };
     pump();
+    auto testTabs = terminals.value(active);
+    auto page = static_cast<QStackedWidget *>(testTabs->currentWidget());
+    auto terminal = dynamic_cast<Terminal *>(page->currentWidget());
+    if (!terminal)
+        return 123;
+    auto controls = testTabs->cornerWidget()->findChildren<QPushButton *>();
+    if (controls.size() != 3)
+        return 124;
+    auto body = terminal->contentsRect();
+    auto start = body.topLeft();
+    QFontMetricsF font(terminal->terminalFont);
+    if (start.x() < 8 || start.y() < 6 || terminal->cw < font.horizontalAdvance('M') ||
+        terminal->ch < font.height() || terminal->cols != body.width() / terminal->cw ||
+        terminal->rows != body.height() / terminal->ch ||
+        terminal->index(start + QPoint(terminal->cw, terminal->ch)) != terminal->cols + 1 ||
+        terminal->index({0, 0}) != 0)
+        return 125;
+    auto initial = size();
+    auto initialHeight = sessions->height();
+    for (bool full : {false, true}) {
+        if (full) {
+            controls[2]->click();
+            pump();
+        }
+        auto grid = QSize(terminal->cols, terminal->rows);
+        controls[1]->click();
+        pump();
+        for (auto windowSize : {initial, initial - QSize(80, 60), initial}) {
+            resize(windowSize);
+            pump();
+            if (terminal->isVisible() || mode != "small" || !testTabs->tabBar()->isVisible() ||
+                !vertical->widget(0)->isVisible() || sessions->height() >= 80 ||
+                sessions->geometry().bottom() != vertical->contentsRect().bottom() ||
+                vertical->widget(0)->height() + vertical->handleWidth() + sessions->height() != vertical->height() ||
+                grid != QSize(terminal->cols, terminal->rows))
+                return 126;
+        }
+        controls[1]->click();
+        pump();
+        if (!terminal->isVisible() || sessions->height() != initialHeight)
+            return 127;
+    }
     auto first = active;
     auto project = current();
     project["rememberLayout"] = true;

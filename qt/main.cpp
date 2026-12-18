@@ -17,10 +17,21 @@ class Terminal : public QWidget {
     bool cursor = true, alt = false;
     int mouse = 0, offset = 0;
     QList<QList<VTermScreenCell>> history;
+    // Keep rendering and PTY geometry independent of inherited widget styles.
+    QFont terminalFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    static constexpr int padX = 12, padY = 9;
     int cw, ch;
+    QPoint cellAt(QPoint pos) const {
+        return {qBound(0,(pos.x()-padX)/cw,cols-1), qBound(0,(pos.y()-padY)/ch,rows-1)};
+    }
+    void mousePosition(QPoint pos) {
+        const auto cell = cellAt(pos);
+        vterm_mouse_move(vt,cell.y(),cell.x(),VTERM_MOD_NONE);
+    }
     int anchor=-1, end=-1;
     int index(QPoint pos) const {
-        return qBound(0,pos.y()/ch,rows-1)*cols + qBound(0,pos.x()/cw,cols-1);
+        const auto cell = cellAt(pos);
+        return cell.y()*cols + cell.x();
     }
     void copySelection() {
         if(anchor<0) return;
@@ -62,6 +73,8 @@ class Terminal : public QWidget {
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.fillRect(rect(),bgDefault);
+        p.setClipRect(contentsRect());
+        p.translate(contentsRect().topLeft());
         for (int r=0;r<rows;r++) for (int c=0;c<cols;c++) {
             auto a = cell(r,c);
             if (a.chars[0]==UINT32_MAX) continue;
@@ -72,7 +85,7 @@ class Terminal : public QWidget {
             QRect box(c*cw,r*ch,cw*qMax(1,int(a.width)),ch);
             p.fillRect(box,bg);
             if (!a.chars[0] || a.attrs.conceal) continue;
-            QFont f=font();
+            QFont f=terminalFont;
             f.setBold(a.attrs.bold);
             f.setItalic(a.attrs.italic);
             f.setUnderline(a.attrs.underline);
@@ -89,8 +102,8 @@ class Terminal : public QWidget {
     }
     void resizeEvent(QResizeEvent *) override {
         anchor=-1;
-        cols=qMax(2,width()/cw);
-        rows=qMax(2,height()/ch);
+        cols=qMax(2,contentsRect().width()/cw);
+        rows=qMax(2,contentsRect().height()/ch);
         offset=0;
         vterm_set_size(vt,rows,cols);
         pty.resize(cols,rows);
@@ -158,14 +171,14 @@ class Terminal : public QWidget {
             update();
             return;
         }
-        vterm_mouse_move(vt,e->pos().y()/ch,e->pos().x()/cw,VTERM_MOD_NONE);
+        mousePosition(e->pos());
         vterm_mouse_button(vt,e->button()==Qt::LeftButton?1:3,e->type()==QEvent::MouseButtonPress,VTERM_MOD_NONE);
     }
     void mouseMoveEvent(QMouseEvent *e) override {
         if(anchor>=0) {
             end=index(e->pos());
             update();
-        } else if(mouse) vterm_mouse_move(vt,e->pos().y()/ch,e->pos().x()/cw,VTERM_MOD_NONE);
+        } else if(mouse) mousePosition(e->pos());
     }
     void mouseReleaseEvent(QMouseEvent *e) override { mousePressEvent(e); }
     void wheelEvent(QWheelEvent *e) override {
@@ -184,7 +197,7 @@ public:
         auto n=vterm_screen_get_text(screen,bytes.data(),bytes.size(),{first,rows,0,cols});
         return QString::fromUtf8(bytes.constData(),qMin(qsizetype(n),bytes.size()));
     }
-    void grid(int w,int h) { resize(w*cw,h*ch); }
+    void grid(int w,int h) { resize(w*cw+2*padX,h*ch+2*padY); }
     void applyTheme(QString name) {
         auto t=ui::theme("terminal",name);
         fgDefault=QColor(t["fg"].toString()); bgDefault=QColor(t["bg"].toString());
@@ -244,10 +257,16 @@ public:
     Terminal(QStringList args, QString folder={}) {
         setFocusPolicy(Qt::StrongFocus);
         setWindowTitle("t-launcher · "+args.first());
-        setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        cw=qMax(1,fontMetrics().horizontalAdvance('M'));
-        ch=fontMetrics().height();
-        setMinimumSize(20*cw,5*ch);
+        terminalFont.setPixelSize(14);
+        terminalFont.setStyleHint(QFont::Monospace);
+        terminalFont.setFixedPitch(true);
+        terminalFont.setKerning(false);
+        setFont(terminalFont);
+        const QFontMetricsF metrics(terminalFont);
+        cw=qMax(1,qCeil(metrics.horizontalAdvance('M')));
+        ch=qCeil(metrics.height())+3;
+        setContentsMargins(padX,padY,padX,padY);
+        setMinimumSize(20*cw+2*padX,5*ch+2*padY);
         vt=vterm_new(rows,cols);
         vterm_set_utf8(vt,1);
         screen=vterm_obtain_screen(vt);

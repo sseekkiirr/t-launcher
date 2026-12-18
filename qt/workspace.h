@@ -357,21 +357,29 @@ class Workspace : public QWidget {
             tabs->setProperty("normalHeight", sessions->height());
         mode = value;
         tabs->setProperty("terminalMode", mode);
-        vertical->widget(0)->setVisible(mode != "full");
         const bool collapsed = mode == "small";
-        // Hide the page stack explicitly so the terminal cannot paint under the strip.
-        if (auto stack = tabs->findChild<QStackedWidget *>(QString(), Qt::FindDirectChildrenOnly))
-            stack->setVisible(!collapsed);
-        const int strip = qMax(tabs->tabBar()->sizeHint().height(), tabs->cornerWidget()->sizeHint().height()) + 2;
-        sessions->setMaximumHeight(collapsed ? strip : QWIDGETSIZE_MAX);
-        sessions->setMinimumHeight(collapsed ? strip : 130);
+        // Hide the actual pages before reducing the pane so the PTY keeps its grid.
+        auto stack = tabs->currentWidget() ? tabs->currentWidget()->parentWidget() : nullptr;
+        if (collapsed && stack)
+            stack->hide();
+        vertical->widget(0)->setVisible(mode != "full");
         vertical->handle(1)->setEnabled(!collapsed);
-        if (collapsed)
+        if (collapsed) {
+            int strip = qMax(tabs->tabBar()->sizeHint().height(),
+                             tabs->cornerWidget()->sizeHint().height()) + 2;
+            sessions->setFixedHeight(strip);
             vertical->setSizes({qMax(1, vertical->height() - vertical->handleWidth() - strip), strip});
+        } else {
+            sessions->setMaximumHeight(QWIDGETSIZE_MAX);
+            sessions->setMinimumHeight(130);
+        }
+        vertical->refresh();
         if (mode.isEmpty()) {
             int h = qMax(130, tabs->property("normalHeight").toInt());
             vertical->setSizes({qMax(1, vertical->height() - vertical->handleWidth() - h), h});
         }
+        if (!collapsed && stack)
+            stack->show();
     }
     void plugState(QTabWidget *tabs, QStackedWidget *page) {
         if (sessions->currentWidget() != tabs || tabs->currentWidget() != page)
