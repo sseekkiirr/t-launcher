@@ -303,6 +303,9 @@ public:
 #include "migration-check.h"
 #ifdef TL_CHECK
 #include "check.h"
+#ifdef Q_OS_LINUX
+#include "sudo-check.h"
+#endif
 #endif
 class DialogLabels final : public QObject {
     bool eventFilter(QObject *obj, QEvent *event) override {
@@ -335,6 +338,9 @@ int main(int argc,char **argv) {
         catch(const QString &e) { qWarning() << e; return 9; }
         catch(const std::exception &e) { qWarning() << e.what(); return 10; }
     }
+#if defined(TL_CHECK) && defined(Q_OS_LINUX)
+    if(args.value(0)=="--sudo-check") return checkSudo();
+#endif
     bool safety=args.value(0)=="--safety-check";
     bool groups=args.value(0)=="--group-check";
     bool layout=args.value(0)=="--layout-check";

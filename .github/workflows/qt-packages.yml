@@ -2,7 +2,7 @@ name: Qt packages
 on:
   workflow_dispatch:
   push:
-    branches: [codex/qt-rewrite, main]
+    branches: [codex/qt-rewrite, codex/verify-0.2.1, main]
     tags: ['v*', 'qt-v*']
     paths: ['qt/**', 'packaging/rocket*', '.github/workflows/qt-packages.yml']
 permissions:
