@@ -203,6 +203,33 @@ inline int ui::Workspace::checkSafety() {
             term->text().contains("sample-test-value"))
             return 51 + scenario;
     }
+    // A nested prompt must never send keystrokes back to the interactive shell.
+    {
+        auto proc = new QProcess(term);
+        if (!privateSudoSession(proc, term))
+            return 154;
+        watchSudo(term, proc, "unused-marker", [](QProcess *, PasswordReady) {});
+        proc->start("/bin/sh", {"-c", "exec </dev/tty 2>/dev/tty; stty -echo; "
+                                     "echo TTY-READY >&2; read -r value; "
+                                     "test \"$value\" = test123 && echo TTY-ACCEPTED"});
+        QElapsedTimer wait;
+        wait.start();
+        bool sent = false;
+        while (term->sudoProcess && wait.elapsed() < 4000) {
+            QApplication::processEvents();
+            if (!sent && term->text().contains("TTY-READY")) {
+                sent = true;
+                QKeyEvent key(QEvent::KeyPress, Qt::Key_T, Qt::NoModifier, "test");
+                QApplication::sendEvent(term, &key);
+                term->pasteCommand("123", false);
+                QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QApplication::sendEvent(term, &enter);
+            }
+        }
+        if (!sent || term->sudoProcess || !term->text().contains("TTY-ACCEPTED") ||
+            term->text().contains("test123") || !input.isEmpty())
+            return 155;
+    }
     // Exercise a manual retry with terminal echo disabled, without using a real account.
     {
         Terminal prompt({"/bin/sh", "-c",

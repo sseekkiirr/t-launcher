@@ -13,9 +13,9 @@ inline int checkSudo() {
     Terminal term({"/bin/cat"});
     term.resize(900, 500);
     term.show();
-    for (int scenario : {0, 1, 2}) {
+    for (int scenario : {0, 1, 2, 3}) {
         const bool wrong = scenario == 0;
-        const bool nested = scenario == 2;
+        const bool nested = scenario >= 2;
         QByteArray value = wrong ? password + "-wrong" : password;
         if (!credential(key, "set", value))
             return 3;
@@ -32,6 +32,7 @@ inline int checkSudo() {
         });
         term.message("\033[2J\033[H");
         runSudo(&term, &term, project,
+                scenario == 3 ? "/usr/bin/sudo -k -p TTY-RETRY /usr/bin/id -un" :
                 nested ? "test \"$(id -un)\" = tltest && /usr/bin/sudo -n /usr/bin/id -un"
                        : "sudo /usr/bin/id -un", nested);
         auto proc = term.sudoProcess;
@@ -45,8 +46,19 @@ inline int checkSudo() {
         });
         QElapsedTimer elapsed;
         elapsed.start();
-        while (term.sudoProcess && elapsed.elapsed() < 30000)
-            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents);
+        bool retried = false;
+        while (term.sudoProcess && elapsed.elapsed() < 30000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+            QThread::msleep(10);
+            if (scenario == 3 && !retried && term.text().contains("TTY-RETRY")) {
+                retried = true;
+                term.pasteCommand(QString::fromUtf8(password), false);
+                QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QApplication::sendEvent(&term, &enter);
+            }
+        }
+        if (scenario == 3 && !retried)
+            return 8;
         if (term.sudoProcess || !answered || term.text().contains(QString::fromUtf8(password)) ||
             term.text().contains("root") == wrong || (!wrong && status != 0)) {
             qWarning() << "nested" << nested << "wrong case" << wrong << "answered" << answered << "exit" << status;

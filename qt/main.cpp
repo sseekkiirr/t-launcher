@@ -137,8 +137,13 @@ class Terminal : public QWidget {
             return;
         if (anchor < 0 && sudoProcess && e->key()==Qt::Key_C &&
             (e->modifiers()==Qt::ControlModifier || e->modifiers()==Qt::MetaModifier)) {
+            sudoProcess->setProperty("cancelled", true);
+#ifndef Q_OS_WIN
+            const auto pid = sudoProcess->processId();
+            if (pid > 1 && sudoProcess->property("privateTty").isValid())
+                ::kill(-pid, SIGKILL);
+#endif
             sudoProcess->kill();
-            message("[sudo · отменено]");
             return;
         }
         const bool shortcut=e->modifiers()==(Qt::ControlModifier|Qt::ShiftModifier);
@@ -155,6 +160,15 @@ class Terminal : public QWidget {
 #endif
             ) {
             pasteCommand(QApplication::clipboard()->text(), false);
+            return;
+        }
+        if (sudoProcess) {
+            QByteArray bytes = e->text().toUtf8();
+            if (e->key() == Qt::Key_Backspace)
+                bytes = "\x7f";
+            if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)
+                bytes = "\r";
+            sudoInput(bytes);
             return;
         }
         static const QMap<int,VTermKey> keys = {
@@ -232,6 +246,16 @@ public:
         vterm_input_write(vt,data.constData(),data.size());
         vterm_screen_flush_damage(screen); update();
     }
+    void sudoInput(QByteArray bytes) {
+#ifndef Q_OS_WIN
+        if (sudoProcess && sudoProcess->property("privateTty").isValid() && !bytes.isEmpty()) {
+            const int fd = sudoProcess->property("privateTty").toInt();
+            if (::write(fd, bytes.constData(), bytes.size()) != bytes.size())
+                message("[sudo · не удалось передать ввод]");
+        }
+#endif
+        bytes.fill(0);
+    }
     void send(QByteArray s) { pty.pending+=s; }
     std::function<void()> exited;
     QByteArray waiting,received;
@@ -241,6 +265,13 @@ public:
         code.replace("\r\n", "\n").replace('\r', '\n');
         if (code.contains(QRegularExpression("[\\x00-\\x08\\x0b-\\x1f\\x7f]"))) {
             QMessageBox::warning(this, "Вставка", "Удалите управляющие символы из команды.");
+            return;
+        }
+        if (sudoProcess) {
+            if (!run && !code.contains('\n'))
+                sudoInput(code.toUtf8());
+            else
+                message("[sudo · завершите команду или нажмите Ctrl+C]");
             return;
         }
         offset=0;

@@ -99,7 +99,10 @@ inline void watchSudo(Terminal *term, QProcess *proc, QByteArray marker,
     });
     QObject::connect(proc, &QProcess::finished, proc, [=](int status) {
         expire->stop();
-        term->message(QString::fromUtf8(*pending) + QString("\n[sudo · код %1]").arg(status));
+        if (proc->property("cancelled").toBool())
+            term->message("[sudo · отменено]");
+        else
+            term->message(QString::fromUtf8(*pending) + QString("\n[sudo · код %1]").arg(status));
         term->sudoProcess.clear();
         proc->deleteLater();
     });
@@ -118,6 +121,8 @@ inline bool privateSudoSession(QProcess *proc, Terminal *term) {
     int master, slave;
     if (::openpty(&master, &slave, nullptr, nullptr, nullptr) != 0)
         return false;
+    proc->setProperty("privateTty", master);
+    ::fcntl(master, F_SETFL, O_NONBLOCK);
     ::fcntl(master, F_SETFD, FD_CLOEXEC);
     ::fcntl(slave, F_SETFD, FD_CLOEXEC);
     QObject::connect(proc, &QObject::destroyed, [master, slave] {
@@ -174,7 +179,7 @@ inline void runSudo(QWidget *owner, Terminal *term, Obj project, QString code, b
         }
         cmd = "/usr/bin/sudo -S -p " + marker +
               " -v && { /usr/bin/sudo -n -v </dev/null || exit 1; exec /bin/sh -c " +
-              shellQuote(code) + " </dev/null; }";
+              shellQuote(code) + " </dev/tty 2>/dev/tty; }";
     } else {
         proc->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
     }
