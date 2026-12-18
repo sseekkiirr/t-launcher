@@ -41,6 +41,7 @@ swap() {
         /bin/mv "$current" "$next" && /bin/mv "$backup" "$current"
         return 1
     fi
+    /bin/rm -rf "$backup" || return 1
     /bin/rm -f "$stage/update.zip"
     /bin/rmdir "$stage" || true
 }

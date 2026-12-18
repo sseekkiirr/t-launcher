@@ -241,9 +241,12 @@ class Installer : public QDialog {
         connect(cancel, &QPushButton::clicked, this, &Installer::reject);
         status->setText("Загружаем версию " + release.version + " · " +
                         QLocale().formattedDataSize(release.bytes));
-        if (!stage.isValid() || !archive.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-            fail("Не удалось создать временную папку. Проверьте права на запись рядом с "
-                 "приложением.");
+        if (!stage.isValid()) {
+            fail("Не удалось создать временную папку для обновления. " + stage.errorString());
+            return;
+        }
+        if (!archive.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+            fail("Не удалось создать файл обновления. " + archive.errorString());
             return;
         }
         fetch(release.package);

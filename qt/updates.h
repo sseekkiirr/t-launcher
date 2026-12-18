@@ -63,6 +63,31 @@ inline void checkUpdates(QWidget *context, std::function<void(Release, bool)> re
                reply->error() == QNetworkReply::NoError && data.isArray());
     });
 }
+#ifdef Q_OS_MACOS
+inline QString macInstallProblem(const QString &target) {
+    if (target.contains("/AppTranslocation/"))
+        return "macOS запустила приложение из временной папки только для чтения. "
+               "Закройте t-launcher. В Finder переместите приложение из «Загрузок» в "
+               "«Программы», запустите его оттуда и повторите обновление.";
+    if (!QFileInfo(target).dir().isReadable() || !QFileInfo(QFileInfo(target).absolutePath()).isWritable())
+        return "Нет доступа на запись в папку " + QFileInfo(target).absolutePath() +
+               ". Переместите приложение через Finder в «Программы» вашей учётной записи и откройте заново.";
+    return {};
+}
+#endif
+
+inline bool confirmUpdate(QWidget *parent, const QString &question) {
+    QMessageBox box(QMessageBox::NoIcon, "Обновление", question, QMessageBox::NoButton, parent);
+    box.setTextFormat(Qt::PlainText);
+    auto cancel = box.addButton("Отмена", QMessageBox::RejectRole);
+    auto install = box.addButton("Установить и перезапустить", QMessageBox::AcceptRole);
+    install->setObjectName("primary");
+    box.setDefaultButton(cancel);
+    box.setEscapeButton(cancel);
+    box.exec();
+    return box.clickedButton() == install;
+}
+
 inline void aboutQtBuild(QWidget *parent, bool automatic, std::function<void(bool)> setAutomatic,
                          bool check = false) {
     QDialog dialog(parent);
@@ -111,12 +136,18 @@ inline void aboutQtBuild(QWidget *parent, bool automatic, std::function<void(boo
                         "Открытые сеансы терминала завершатся. Очередь передач сохранится.\n";
 #ifdef Q_OS_LINUX
         question += "Система запросит разрешение на установку DEB.";
+#elif defined(Q_OS_MACOS)
+        const auto problem = macInstallProblem(target);
+        if (!problem.isEmpty()) {
+            status->setText(problem);
+            install->hide();
+            return;
+        }
+        question += "Обновится приложение " + target;
 #else
-        question+="Предыдущая версия останется рядом с приложением.";
+        question += "Предыдущая версия останется рядом с приложением.";
 #endif
-        if (QMessageBox::question(&dialog, "Обновление", question,
-                                  QMessageBox::Yes | QMessageBox::Cancel,
-                                  QMessageBox::Cancel) != QMessageBox::Yes)
+        if (!confirmUpdate(&dialog, question))
             return;
         Installer installer(&dialog, *selected, target);
         if (installer.exec() == QDialog::Accepted) {

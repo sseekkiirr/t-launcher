@@ -1961,6 +1961,27 @@ class Workspace : public QWidget {
         };
         if (!release("t-launcher-").url.isEmpty() || release("t-launcher-qt-").version != "99.0.0")
             return 33;
+#ifdef Q_OS_MACOS
+        if (macInstallProblem("/tmp/AppTranslocation/id/d/t-launcher.app").isEmpty() ||
+            !macInstallProblem(QDir::tempPath() + "/t-launcher.app").isEmpty())
+            return 143;
+#endif
+        bool russianButtons = false;
+        QTimer::singleShot(0, this, [&] {
+            auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!box)
+                return;
+            russianButtons = box->buttons().size() == 2 && box->defaultButton() &&
+                             box->defaultButton()->text() == "Отмена";
+            for (auto b : box->buttons())
+                if (b->text() == "Установить и перезапустить") {
+                    b->click();
+                    return;
+                }
+            box->reject();
+        });
+        if (!confirmUpdate(this, "Проверка обновления") || !russianButtons)
+            return 144;
         auto package=release("t-launcher-qt-");
         auto digest=QCryptographicHash::hash("abc",QCryptographicHash::Sha256);
         if(!package.verified(3,digest)||package.verified(4,digest)||package.verified(3,QByteArray(32,0))||

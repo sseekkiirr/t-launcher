@@ -72,8 +72,11 @@ def test_zip(archive, root, mac, old_path=False):
             ps = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
             run(ps, '-NoProfile', '-NonInteractive', '-Command',
                 Path('qt/windows-update.ps1').read_text(), env=env)
-    previous, = work.glob('*.backup-*')
-    assert (previous/previous_binary).read_text() == 'previous'
+    if mac:
+        assert not list(work.glob('*.backup-*'))
+    else:
+        previous, = work.glob('*.backup-*')
+        assert (previous/previous_binary).read_text() == 'previous'
     assert (current/binary).stat().st_size > 1000
 
 
