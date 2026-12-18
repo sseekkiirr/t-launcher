@@ -26,6 +26,10 @@ inline int ui::Workspace::checkLayout() {
     if (!terminal)
         return 123;
     auto controls = testTabs->cornerWidget()->findChildren<QPushButton *>();
+    auto key = testTabs->cornerWidget()->findChild<QPushButton *>("insertSudo");
+    if (!key || !key->isHidden())
+        return 124;
+    controls.removeOne(key);
     if (controls.size() != 3)
         return 124;
     auto body = terminal->contentsRect();

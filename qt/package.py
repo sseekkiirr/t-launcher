@@ -86,7 +86,6 @@ def linux(root, archive):
     app.mkdir(parents=True)
     shutil.copy2(build/'terminal', app/name)
     shutil.copy2(build/'tl-files', app)
-    shutil.copy2(build/'tl-sudo-askpass', app)
     licenses(app)
     libs = app/'lib'
     libs.mkdir()

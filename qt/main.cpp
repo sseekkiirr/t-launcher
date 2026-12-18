@@ -135,17 +135,6 @@ class Terminal : public QWidget {
         if (e->key() == Qt::Key_Control || e->key() == Qt::Key_Shift ||
             e->key() == Qt::Key_Meta || e->key() == Qt::Key_Alt || e->key() == Qt::Key_AltGr)
             return;
-        if (anchor < 0 && sudoProcess && e->key()==Qt::Key_C &&
-            (e->modifiers()==Qt::ControlModifier || e->modifiers()==Qt::MetaModifier)) {
-            sudoProcess->setProperty("cancelled", true);
-#ifndef Q_OS_WIN
-            const auto pid = sudoProcess->processId();
-            if (pid > 1 && sudoProcess->property("privateTty").isValid())
-                ::kill(-pid, SIGKILL);
-#endif
-            sudoProcess->kill();
-            return;
-        }
         const bool shortcut=e->modifiers()==(Qt::ControlModifier|Qt::ShiftModifier);
         if ((shortcut && e->key()==Qt::Key_C) || (anchor>=0 && e->matches(QKeySequence::Copy))) {
             copySelection();
@@ -160,15 +149,6 @@ class Terminal : public QWidget {
 #endif
             ) {
             pasteCommand(QApplication::clipboard()->text(), false);
-            return;
-        }
-        if (sudoProcess) {
-            QByteArray bytes = e->text().toUtf8();
-            if (e->key() == Qt::Key_Backspace)
-                bytes = "\x7f";
-            if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)
-                bytes = "\r";
-            sudoInput(bytes);
             return;
         }
         static const QMap<int,VTermKey> keys = {
@@ -223,7 +203,21 @@ class Terminal : public QWidget {
         update();
     }
 public:
-    QPointer<QProcess> sudoProcess;
+    std::function<void()> onConnected;
+    bool insertSecret(const QByteArray &secret) {
+        if (!waiting.isEmpty() || property("closed").toBool() || secret.isEmpty())
+            return false;
+        for (unsigned char ch : secret)
+            if (ch < 32 || ch == 127)
+                return false;
+        offset = 0;
+        anchor = -1;
+        if (!pty.writeSecret(secret))
+            return false;
+        setFocus();
+        update();
+        return true;
+    }
     int rows=30,cols=100;
     QString text(int bottomRows = 0) const {
         const int first = bottomRows > 0 ? qMax(0, rows - bottomRows) : 0;
@@ -246,16 +240,6 @@ public:
         vterm_input_write(vt,data.constData(),data.size());
         vterm_screen_flush_damage(screen); update();
     }
-    void sudoInput(QByteArray bytes) {
-#ifndef Q_OS_WIN
-        if (sudoProcess && sudoProcess->property("privateTty").isValid() && !bytes.isEmpty()) {
-            const int fd = sudoProcess->property("privateTty").toInt();
-            if (::write(fd, bytes.constData(), bytes.size()) != bytes.size())
-                message("[sudo · не удалось передать ввод]");
-        }
-#endif
-        bytes.fill(0);
-    }
     void send(QByteArray s) { pty.pending+=s; }
     std::function<void()> exited;
     QByteArray waiting,received;
@@ -265,13 +249,6 @@ public:
         code.replace("\r\n", "\n").replace('\r', '\n');
         if (code.contains(QRegularExpression("[\\x00-\\x08\\x0b-\\x1f\\x7f]"))) {
             QMessageBox::warning(this, "Вставка", "Удалите управляющие символы из команды.");
-            return;
-        }
-        if (sudoProcess) {
-            if (!run && !code.contains('\n'))
-                sudoInput(code.toUtf8());
-            else
-                message("[sudo · завершите команду или нажмите Ctrl+C]");
             return;
         }
         offset=0;
@@ -356,6 +333,7 @@ public:
                     received+=data;
                     if(received.contains(waiting)) {
                         connected.start();waiting.clear(); received.clear();
+                        if (onConnected) onConnected();
                     } else received=received.right(8192);
                 }
                 vterm_input_write(vt,data.constData(),data.size());

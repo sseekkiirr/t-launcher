@@ -122,6 +122,17 @@ public:
         return n>0 ? QByteArray(data,n) : QByteArray();
 #endif
     }
+    // Do not queue a password behind unrelated shell input or leave it in the pending buffer.
+    bool writeSecret(const QByteArray &bytes) {
+        if (!pending.isEmpty() || bytes.isEmpty())
+            return false;
+#ifdef Q_OS_WIN
+        DWORD n = 0;
+        return WriteFile(input, bytes.constData(), DWORD(bytes.size()), &n, nullptr) && n == bytes.size();
+#else
+        return ::write(fd, bytes.constData(), bytes.size()) == bytes.size();
+#endif
+    }
     QByteArray pending;
     void flush() {
         if (pending.isEmpty()) return;

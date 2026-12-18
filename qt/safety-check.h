@@ -84,39 +84,39 @@ inline int ui::Workspace::checkSafety() {
     for (QString name : {"Вставить", "Выполнить"})
         if (!dialog(QMessageBox::Ok, [&] { click(scroll->widget(), name); }) || !input.isEmpty())
             return 34;
-    // Follow the actual card click through project settings, cancelling before any keyring read.
-    auto localProject = project;
-    localProject["host"] = "";
-    localProject["credentialId"] = id();
-    localProject["useSudo"] = true;
-    put(projects, localProject);
-    auto originalCards = cards;
-    auto sample = cards.first().toObject();
-    sample["code"] = "sudo /usr/bin/id -un";
-    cards = Arr{sample};
-    render();
-    if (!dialog(QMessageBox::Cancel, [&] { click(scroll->widget(), "Выполнить"); }) ||
-        !input.isEmpty() || term->sudoProcess)
+    const auto common = id(), own = id();
+    auto localProject = Obj{{"credentialId", own}};
+    auto sshProject = Obj{{"host", "example.invalid"}, {"credentialId", own}};
+    auto keyButton = tabs->cornerWidget()->findChild<QPushButton *>("insertSudo");
+    if (!keyButton || !keyButton->isHidden() ||
+        passwordKey(sshProject, false, common) != own ||
+        !passwordKey(Obj{{"host", "example.invalid"}}, false, common).isEmpty())
         return 149;
 #ifndef Q_OS_WIN
-    sample["code"] = "example-client connect";
-    sample["validateSudo"] = true;
-    cards = Arr{sample};
-    render();
-    if (!dialog(QMessageBox::Cancel, [&] { click(scroll->widget(), "Выполнить"); }) ||
-        !input.isEmpty() || term->sudoProcess)
+    if (passwordKey(localProject, false, common) != own ||
+        passwordKey(Obj{}, false, common) != common ||
+        passwordKey(sshProject, true, common) != common ||
+        !passwordKey(sshProject, true, {}).isEmpty())
         return 150;
-    sample["validateSudo"] = false;
-    cards = Arr{sample};
-    render();
-    if (dialog(QMessageBox::Cancel, [&] { click(scroll->widget(), "Выполнить"); }) ||
-        input != "example-client connect\r")
+    db["localCredentialId"] = common;
+    updatePasswordButton();
+    QApplication::processEvents();
+    if (auto shot = qEnvironmentVariable("TL_SHOT"); !shot.isEmpty())
+        keyButton->parentWidget()->grab().save(shot + ".key.png");
+    if (keyButton->isHidden())
         return 151;
-    input.clear();
+    term->waiting = "test";
+    updatePasswordButton();
+    if (!keyButton->isHidden())
+        return 154;
+    term->waiting.clear();
+    db.remove("localCredentialId");
+    updatePasswordButton();
 #endif
-    cards = originalCards;
-    put(projects, project);
-    render();
+    issue("sudo id", true, {});
+    if (input != "sudo id\r")
+        return 155;
+    input.clear();
     issue("echo test", true, {});
     if (input != "echo test\r")
         return 35;
@@ -171,65 +171,6 @@ inline int ui::Workspace::checkSafety() {
         !restored.plug->isHidden())
         return 39;
 #ifndef Q_OS_WIN
-    // Simulate split prompts and failed authentication without touching sudo or a keyring.
-    for (int scenario = 0; scenario < 3; ++scenario) {
-        auto proc = new QProcess(term);
-        int reads = 0;
-        bool received = false;
-        watchSudo(term, proc, "test-prompt", [&](QProcess *, PasswordReady send) {
-            ++reads;
-            send("sample-test-value");
-        });
-        connect(proc, &QProcess::readyReadStandardOutput, proc, [&] { received = true; });
-        QString script = "printf test- >&2; sleep 0.05; printf prompt >&2; "
-                         "read -r value || exit 1; [ \"$value\" = sample-test-value ] || exit 2; echo received; ";
-        if (scenario == 1)
-            script += "printf test-prompt >&2; exec sleep 10";
-        if (scenario == 2)
-            script += "exec sleep 10";
-        proc->start("/bin/sh", {"-c", script});
-        QElapsedTimer wait;
-        wait.start();
-        bool cancelled = false;
-        while (term->sudoProcess && wait.elapsed() < 3000) {
-            QApplication::processEvents();
-            if (scenario == 2 && received && !cancelled) {
-                QKeyEvent event(QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier);
-                QApplication::sendEvent(term, &event);
-                cancelled = true;
-            }
-        }
-        if (term->sudoProcess || reads != 1 || !received || !input.isEmpty() ||
-            term->text().contains("sample-test-value"))
-            return 51 + scenario;
-    }
-    // A nested prompt must never send keystrokes back to the interactive shell.
-    {
-        auto proc = new QProcess(term);
-        if (!privateSudoSession(proc, term))
-            return 154;
-        watchSudo(term, proc, "unused-marker", [](QProcess *, PasswordReady) {});
-        proc->start("/bin/sh", {"-c", "exec </dev/tty 2>/dev/tty; stty -echo; "
-                                     "echo TTY-READY >&2; read -r value; "
-                                     "test \"$value\" = test123 && echo TTY-ACCEPTED"});
-        QElapsedTimer wait;
-        wait.start();
-        bool sent = false;
-        while (term->sudoProcess && wait.elapsed() < 4000) {
-            QApplication::processEvents();
-            if (!sent && term->text().contains("TTY-READY")) {
-                sent = true;
-                QKeyEvent key(QEvent::KeyPress, Qt::Key_T, Qt::NoModifier, "test");
-                QApplication::sendEvent(term, &key);
-                term->pasteCommand("123", false);
-                QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
-                QApplication::sendEvent(term, &enter);
-            }
-        }
-        if (!sent || term->sudoProcess || !term->text().contains("TTY-ACCEPTED") ||
-            term->text().contains("test123") || !input.isEmpty())
-            return 155;
-    }
     // Exercise a manual retry with terminal echo disabled, without using a real account.
     {
         Terminal prompt({"/bin/sh", "-c",
@@ -257,7 +198,9 @@ inline int ui::Workspace::checkSafety() {
         enter("bad");
         if (!waitFor("RETRY"))
             return 55;
-        enter("good");
+        if (prompt.insertSecret("bad\n") || !prompt.insertSecret("good"))
+            return 156;
+        enter("");
         if (!waitFor("ACCEPTED") || prompt.text().contains("good"))
             return 56;
         enter("test");

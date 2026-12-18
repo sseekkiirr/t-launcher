@@ -1,5 +1,6 @@
 #pragma once
 #include "updates.h"
+#include "password.h"
 namespace ui {
 struct Binding {
     QString id, title, initial;
@@ -133,27 +134,49 @@ class Preferences : public QDialog {
 
   public:
     Obj keys;
-    QString color, syntaxName;
+    QString color, syntaxName, localCredentialId;
     Preferences(QWidget *owner, Obj db, Arr projects, std::function<void(QString, QString)> preview,
                 std::function<void(QWidget *)> about)
         : QDialog(owner), actions(actionsFor(projects)),
           keys(bindings(projects, db["shortcuts"].toObject())),
-          color(db["accent"].toString("#80c5ff")), syntaxName(syntax) {
+          color(db["accent"].toString("#80c5ff")), syntaxName(syntax),
+          localCredentialId(str(db, "localCredentialId")) {
         setWindowTitle("Настройки приложения");
-        resize(640, qMin(730, screen()->availableGeometry().height() - 90));
+        resize(qMin(860, screen()->availableGeometry().width() - 50), qMin(630, screen()->availableGeometry().height() - 90));
         auto body = new QVBoxLayout(this);
         body->setContentsMargins(22, 18, 22, 18);
         auto title = row(body);
         title->addWidget(label("Настройки приложения", "heading"));
         title->addStretch();
         title->addWidget(button("", "О программе", [this, about] { about(this); }, "О программе"));
-        auto scroll = new QScrollArea;
-        scroll->setWidgetResizable(true);
-        auto content = new QWidget;
-        auto list = new QVBoxLayout(content);
-        list->setContentsMargins(0, 10, 10, 10);
-        scroll->setWidget(content);
-        body->addWidget(scroll, 1);
+        auto split = row(body);
+        body->setStretchFactor(split, 1);
+        split->setSpacing(18);
+        auto tree = new QTreeWidget;
+        tree->setObjectName("settingsTree");
+        tree->setHeaderHidden(true);
+        tree->setFixedWidth(206);
+        tree->setIndentation(14);
+        tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        split->addWidget(tree);
+        auto pages = new QStackedWidget;
+        split->addWidget(pages, 1);
+        QVBoxLayout *list = nullptr;
+        auto section = [&](QString caption, QTreeWidgetItem *parent = nullptr) {
+            if (list)
+                list->addStretch();
+            auto item = new QTreeWidgetItem(parent ? parent : tree->invisibleRootItem(), {caption});
+            auto scroll = new QScrollArea;
+            scroll->setWidgetResizable(true);
+            auto content = new QWidget;
+            list = new QVBoxLayout(content);
+            list->setSpacing(12);
+            list->setContentsMargins(0, 8, 12, 12);
+            scroll->setWidget(content);
+            item->setData(0, Qt::UserRole, pages->addWidget(scroll));
+            return item;
+        };
+        auto appearance = section("Оформление");
         list->addWidget(label("Акцентный цвет", "heading"));
         auto swatches = row(list);
         swatches->setSpacing(10);
@@ -195,12 +218,14 @@ class Preferences : public QDialog {
             if (v.isValid())
                 choose(v.name());
         });
+        swatches->addStretch();
+        swatches = row(list);
         swatches->addWidget(custom);
         swatches->addWidget(
             button("", "Вернуть исходный цвет", [=] { choose("#80c5ff"); }, "Сбросить"));
         swatches->addStretch();
         list->addWidget(note);
-        list->addSpacing(10);
+        section("Подсветка команд", appearance);
         list->addWidget(label("Тема подсветки команд", "heading"));
         auto combo = themeBox("syntax", syntaxName);
         combo->setObjectName("syntaxTheme");
@@ -211,13 +236,35 @@ class Preferences : public QDialog {
             choose(color);
         });
         choose(color);
-        list->addSpacing(10);
+#ifndef Q_OS_WIN
+        section("Пароль sudo");
+        list->addWidget(label("Локальный пароль sudo", "heading"));
+        auto info = label("Для локальных вкладок на этом компьютере. Если у локального проекта "
+                          "указан свой пароль, используется он. Для SSH задайте пароль в проекте.", "muted");
+        info->setWordWrap(true);
+        list->addWidget(info);
+        auto password = new QLineEdit;
+        password->setObjectName("localPassword");
+        password->setEchoMode(QLineEdit::Password);
+        password->setPlaceholderText(localCredentialId.isEmpty() ? "Введите пароль" : "Сохранён · введите для замены");
+        list->addWidget(password);
+        auto clearPassword = new QCheckBox("Удалить сохранённый пароль");
+        clearPassword->setVisible(!localCredentialId.isEmpty());
+        list->addWidget(clearPassword);
+        connect(clearPassword, &QCheckBox::toggled, password, &QLineEdit::setDisabled);
+        auto hint = label("Когда терминал запросит пароль, нажмите значок ключа рядом с вкладками. "
+                          "Пароль вставится без Enter. В обычной командной строке он может быть виден.", "muted");
+        hint->setWordWrap(true);
+        list->addWidget(hint);
+#endif
+        auto shortcuts = section("Горячие клавиши");
         list->addWidget(label("Горячие клавиши", "heading"));
         list->addWidget(label("Нажмите на сочетание и введите новое. Esc отменяет ввод.", "muted"));
         bool first = true;
         for (auto a : actions) {
             if (first && a.id.startsWith("project:")) {
                 first = false;
+                section("Проекты", shortcuts);
                 list->addWidget(label("Быстрый переход к проекту", "heading"));
             }
             auto r = row(list);
@@ -244,20 +291,40 @@ class Preferences : public QDialog {
                 updateKeys();
             }));
         }
+        list->addStretch();
+        tree->expandAll();
         warning->setWordWrap(true);
         warning->setStyleSheet("color:#ff8996");
         body->addWidget(warning);
         auto controls = row(body);
-        controls->addWidget(button(
+        auto resetKeys = button(
             "", "Сбросить клавиши",
             [=] {
                 keys = bindings(projects);
                 updateKeys();
             },
-            "Сбросить клавиши"));
+            "Сбросить клавиши");
+        controls->addWidget(resetKeys);
+        connect(tree, &QTreeWidget::currentItemChanged, this, [=](QTreeWidgetItem *item) {
+            if (!item)
+                return;
+            pages->setCurrentIndex(item->data(0, Qt::UserRole).toInt());
+            resetKeys->setVisible(item == shortcuts || item->parent() == shortcuts);
+            warning->clear();
+        });
+        tree->setCurrentItem(appearance);
         controls->addStretch();
         controls->addWidget(button("", "Отмена", [this] { reject(); }, "Отмена"));
-        auto save = button("", "Сохранить", [this] { accept(); }, "Сохранить");
+        auto save = button("", "Сохранить", [=] {
+#ifndef Q_OS_WIN
+            const bool clear = clearPassword->isChecked();
+            if (!savePassword(localCredentialId, clear, clear ? QString() : password->text())) {
+                warning->setText("Не удалось сохранить пароль. Проверьте доступ к системному хранилищу.");
+                return;
+            }
+#endif
+            accept();
+        }, "Сохранить");
         save->setObjectName("primary");
         controls->addWidget(save);
         updateKeys();

@@ -158,6 +158,8 @@ class Workspace : public QWidget {
             db["accent"] = dialog.color;
             db["commandSyntaxTheme"] = dialog.syntaxName;
             db["shortcuts"] = dialog.keys;
+            db["localCredentialId"] = dialog.localCredentialId;
+            updatePasswordButton();
             bindKeys();
             save();
         }
@@ -258,6 +260,11 @@ class Workspace : public QWidget {
             db = QJsonDocument::fromJson(f.readAll()).object();
             projects = db["projects"].toArray();
             cards = db["cards"].toArray();
+            for (int i = 0; i < cards.size(); ++i) {
+                auto card = cards.at(i).toObject();
+                card.remove("validateSudo");
+                cards[i] = card;
+            }
             if (projects.isEmpty() || !db["cards"].isArray())
                 throw std::runtime_error("Invalid projects.json");
             for (int i = 0; i < projects.size(); ++i) {
@@ -265,6 +272,7 @@ class Workspace : public QWidget {
                 p.remove("secret");
                 p.remove("password");
                 p.remove("auto");
+                p.remove("useSudo");
                 projects[i] = p;
             }
         } else if (f.exists())
@@ -394,9 +402,72 @@ class Workspace : public QWidget {
         if (!collapsed && stack)
             stack->show();
     }
+    static QString passwordKey(const Obj &project, bool localTab, const QString &common) {
+        const auto own = str(project, "credentialId");
+        if (!str(project, "host").isEmpty() && !localTab)
+            return own;
+#ifdef Q_OS_WIN
+        return {};
+#else
+        return !str(project, "host").isEmpty() || own.isEmpty() ? common : own;
+#endif
+    }
+    Terminal *passwordTarget(QString &token) const {
+        auto tabs = terminals.value(active);
+        if (!tabs || sessions->currentWidget() != tabs)
+            return nullptr;
+        auto page = qobject_cast<QStackedWidget *>(tabs->currentWidget());
+        if (!page || !page->property("local").isValid())
+            return nullptr;
+        auto term = dynamic_cast<Terminal *>(page->currentWidget());
+        if (!term || term->property("closed").toBool() || !term->waiting.isEmpty())
+            return nullptr;
+        token = passwordKey(current(), page->property("local").toBool(), str(db, "localCredentialId"));
+        return QUuid(token).isNull() ? nullptr : term;
+    }
+    int passwordRequest = 0;
+    void updatePasswordButton() {
+        ++passwordRequest;
+        auto tabs = terminals.value(active);
+        if (!tabs || !tabs->cornerWidget())
+            return;
+        auto key = tabs->cornerWidget()->findChild<QPushButton *>("insertSudo");
+        QString token;
+        key->setVisible(passwordTarget(token) != nullptr);
+        key->setEnabled(true);
+        key->setToolTip(token == str(db, "localCredentialId")
+            ? "Вставить локальный пароль sudo без Enter"
+            : "Вставить пароль sudo проекта без Enter");
+    }
+    void insertPassword() {
+        QString token;
+        auto term = passwordTarget(token);
+        if (!term)
+            return;
+        if (mode == "small")
+            layoutMode("");
+        const int request = ++passwordRequest;
+        terminals.value(active)->cornerWidget()->findChild<QPushButton *>("insertSudo")->setEnabled(false);
+        lookupSudo(term, token, [this, request, token, term](QByteArray secret) {
+            QString now;
+            if (request != passwordRequest || passwordTarget(now) != term || now != token) {
+                secret.fill(0);
+                return;
+            }
+            updatePasswordButton();
+            const bool missing = secret.isEmpty();
+            const bool ok = term->insertSecret(secret);
+            secret.fill(0);
+            if (!ok)
+                QMessageBox::warning(this, "Пароль sudo", missing
+                    ? "Не удалось получить пароль. Проверьте системное хранилище или сохраните пароль заново."
+                    : "Не удалось вставить пароль. Проверьте вкладку и повторите попытку.");
+        });
+    }
     void plugState(QTabWidget *tabs, QStackedWidget *page) {
         if (sessions->currentWidget() != tabs || tabs->currentWidget() != page)
             return;
+        updatePasswordButton();
         auto local = page->property("local");
         plug->setVisible(!str(current(), "host").isEmpty() && local.isValid() && !local.toBool());
         plug->setText(page->property("pending").toBool()                   ? "Отменить повтор"
@@ -457,6 +528,7 @@ class Workspace : public QWidget {
         auto terminal = new Terminal(args, folder);
         terminal->applyTheme(str(p, "terminalTheme"));
         terminal->waiting = marker.toUtf8();
+        terminal->onConnected = [=] { plugState(tabs, page); };
         terminal->setMinimumSize(1, 1);
         tabs->setTabIcon(i, {});
         page->addWidget(terminal);
@@ -618,6 +690,10 @@ class Workspace : public QWidget {
         auto r = new QHBoxLayout(tools);
         r->setContentsMargins(0, 0, 6, 0);
         r->addWidget(button("Plus", "Новая вкладка", [=] { addTab(tabs); }));
+        auto key = button("Key", "Вставить пароль sudo без Enter", [this] { insertPassword(); });
+        key->setObjectName("insertSudo");
+        key->hide();
+        r->addWidget(key);
         r->addWidget(button("PanelBottomClose", "Свернуть или восстановить терминал",
                             [this] { layoutMode(mode == "small" ? "" : "small"); }));
         r->addWidget(button("Maximize2", "Развернуть или восстановить терминал",
@@ -800,7 +876,7 @@ class Workspace : public QWidget {
     static bool invalidCommand(const QString &text) {
         return text.contains(QRegularExpression("[\\x00-\\x08\\x0b-\\x1f\\x7f]"));
     }
-    void issue(QString code, bool run, const QString &pid, bool validate = false) {
+    void issue(QString code, bool run, const QString &pid) {
         auto tabs = terminals.value(active);
         auto page = static_cast<QStackedWidget *>(tabs->currentWidget());
         if (mode == "small")
@@ -817,18 +893,6 @@ class Workspace : public QWidget {
         if (!term || !term->waiting.isEmpty() || term->property("closed").toBool()) {
             QMessageBox::information(this, "Терминал",
                                      "Сначала откройте активный сеанс терминала.");
-            return;
-        }
-        const auto sudoCode = code.trimmed();
-        const bool direct = sudoCode.contains(QRegularExpression("^sudo +"));
-#ifdef Q_OS_WIN
-        validate = false;
-#endif
-        validate = validate && str(p, "host").isEmpty() && !direct;
-        if (run && p["useSudo"].toBool() && !str(p, "credentialId").isEmpty() &&
-            !localOverride && (direct || validate) &&
-            !sudoCode.contains(QRegularExpression("[\\x00-\\x1f\\x7f]"))) {
-            runSudo(this, term, p, sudoCode, validate);
             return;
         }
         term->pasteCommand(code, run);
@@ -885,7 +949,6 @@ class Workspace : public QWidget {
         QCheckBox *rememberView = nullptr, *automatic = nullptr, *common = nullptr;
         QComboBox *glyph = nullptr;
         QPlainTextEdit *code = nullptr;
-        QCheckBox *validateSudo = nullptr;
         QString color = str(item, folder ? "groupColor" : "color");
         if (!folder && project) {
             host = field("SSH-хост", str(item, "host"));
@@ -910,15 +973,6 @@ class Workspace : public QWidget {
             new ShellHighlight(code->document());
             code->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
             form.addRow("Команда", code);
-#ifndef Q_OS_WIN
-            if (str(current(), "host").isEmpty()) {
-                validateSudo = new QCheckBox("Программа сама вызывает sudo");
-                validateSudo->setToolTip("Подтвердить sudo до запуска однострочной команды. "
-                                          "Используется разрешённый пароль локального проекта.");
-                validateSudo->setChecked(item["validateSudo"].toBool());
-                form.addRow(validateSudo);
-            }
-#endif
             glyph = new QComboBox;
             for (QString g : {"Shell", "Folder", "Files", "HardDrive", "Monitor", "GitBranch",
                               "Box", "Cloud", "Database", "Rocket", "Star", "Server", "Globe"})
@@ -1195,7 +1249,6 @@ class Workspace : public QWidget {
                 return;
             }
             item["code"] = code->toPlainText();
-            if (validateSudo) item["validateSudo"] = validateSudo->isChecked();
             item["desc"] = desc->text();
             item["icon"] = glyph->currentText();
             item["pid"] = scope;
@@ -1417,7 +1470,7 @@ class Workspace : public QWidget {
         if (syntax == "paper")
             paste->setIcon(icon("ClipboardPaste", ink[1]));
         actions->addWidget(paste, 0, Qt::AlignTop);
-        auto play = button("Play", "Выполнить", [=] { issue(code, true, str(c, "pid"), c["validateSudo"].toBool()); });
+        auto play = button("Play", "Выполнить", [=] { issue(code, true, str(c, "pid")); });
         play->setIcon(icon("Play", syntax == "paper" ? ink[2] : color));
         play->setStyleSheet(style);
         actions->addWidget(play, 0, Qt::AlignTop);
@@ -2018,7 +2071,14 @@ class Workspace : public QWidget {
                 return;
             auto combo = dialog->findChild<QComboBox *>("syntaxTheme");
             auto capture = dynamic_cast<Capture *>(dialog->findChild<QPushButton *>("newTab"));
-            if (combo && capture) {
+            auto tree = dialog->findChild<QTreeWidget *>("settingsTree");
+            if (combo && capture && tree && tree->topLevelItemCount() >= 2) {
+                auto first = tree->topLevelItem(0);
+                tree->setCurrentItem(first->child(0));
+                if (!combo->isVisible()) { dialog->reject(); return; }
+                tree->setCurrentItem(tree->topLevelItem(tree->topLevelItemCount() - 1));
+                if (!capture->isVisible()) { dialog->reject(); return; }
+                tree->setCurrentItem(first);
                 combo->setCurrentIndex(combo->findData("paper"));
                 auto swatches = dialog->findChildren<QPushButton *>("swatch");
                 if (swatches.size() > 1)
