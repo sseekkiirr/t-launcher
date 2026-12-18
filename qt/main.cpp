@@ -178,9 +178,10 @@ class Terminal : public QWidget {
 public:
     QPointer<QProcess> sudoProcess;
     int rows=30,cols=100;
-    QString text() const {
-        QByteArray bytes(rows*cols*24+rows,0);
-        auto n=vterm_screen_get_text(screen,bytes.data(),bytes.size(),{0,rows,0,cols});
+    QString text(int bottomRows = 0) const {
+        const int first = bottomRows > 0 ? qMax(0, rows - bottomRows) : 0;
+        QByteArray bytes((rows-first)*(cols*24+1),0);
+        auto n=vterm_screen_get_text(screen,bytes.data(),bytes.size(),{first,rows,0,cols});
         return QString::fromUtf8(bytes.constData(),qMin(qsizetype(n),bytes.size()));
     }
     void grid(int w,int h) { resize(w*cw,h*ch); }

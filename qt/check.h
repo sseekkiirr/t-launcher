@@ -20,8 +20,8 @@ static int check(Terminal &term, QApplication &app) {
         clock.restart();
         do {
             app.processEvents();
-            auto text=term.text();
-            if(bottomRows) text=text.section('\n',term.rows-bottomRows);
+            // Wrapped screen rows can share one logical line in libvterm's text export.
+            auto text=term.text(bottomRows);
             if(text.contains(needle,Qt::CaseInsensitive)==present) return;
             QThread::msleep(20);
         } while(clock.elapsed()<12000);
@@ -83,7 +83,8 @@ static int check(Terminal &term, QApplication &app) {
         key(Qt::Key_X,{},true);
         wait("NANOSAVED");
         line("htop; stty size");
-        wait("F10");
+        wait("F10",true,1);
+        settle();
         term.grid(110,30);
         wait("Quit",true,1);
         settle();
