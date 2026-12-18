@@ -68,7 +68,10 @@ inline int ui::Workspace::checkSafety() {
             auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
             if (!box)
                 return;
-            seen = box->button(answer) != nullptr;
+            auto button = box->button(answer);
+            seen = button && button->icon().isNull() &&
+                   (answer != QMessageBox::Cancel || button->text() == "Отмена") &&
+                   (answer != QMessageBox::Yes || button->text() == "Да");
             if (seen)
                 box->button(answer)->click();
             else
@@ -111,6 +114,72 @@ inline int ui::Workspace::checkSafety() {
         !restored.plug->isHidden())
         return 39;
 #ifndef Q_OS_WIN
+    // Simulate split prompts and failed authentication without touching sudo or a keyring.
+    for (int scenario = 0; scenario < 3; ++scenario) {
+        auto proc = new QProcess(term);
+        int reads = 0;
+        bool received = false;
+        watchSudo(term, proc, "test-prompt", [&](QProcess *, PasswordReady send) {
+            ++reads;
+            send("sample-test-value");
+        });
+        connect(proc, &QProcess::readyReadStandardOutput, proc, [&] { received = true; });
+        QString script = "printf test- >&2; sleep 0.05; printf prompt >&2; "
+                         "read -r value || exit 1; [ \"$value\" = sample-test-value ] || exit 2; echo received; ";
+        if (scenario == 1)
+            script += "printf test-prompt >&2; exec sleep 10";
+        if (scenario == 2)
+            script += "exec sleep 10";
+        proc->start("/bin/sh", {"-c", script});
+        QElapsedTimer wait;
+        wait.start();
+        bool cancelled = false;
+        while (term->sudoProcess && wait.elapsed() < 3000) {
+            QApplication::processEvents();
+            if (scenario == 2 && received && !cancelled) {
+                QKeyEvent event(QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier);
+                QApplication::sendEvent(term, &event);
+                cancelled = true;
+            }
+        }
+        if (term->sudoProcess || reads != 1 || !received || !input.isEmpty() ||
+            term->text().contains("sample-test-value"))
+            return 51 + scenario;
+    }
+    // Exercise a manual retry with terminal echo disabled, without using a real account.
+    {
+        Terminal prompt({"/bin/sh", "-c",
+                         "stty -echo || exit 1; echo READY; read -r first; "
+                         "echo RETRY; read -r second; stty echo; "
+                         "[ \"$first:$second\" = bad:good ] && echo ACCEPTED; "
+                         "read -r next; echo \"NEXT-$next\""});
+        auto waitFor = [&](QString text) {
+            QElapsedTimer timeout;
+            timeout.start();
+            while (!prompt.text().contains(text) && timeout.elapsed() < 3000)
+                QApplication::processEvents();
+            return prompt.text().contains(text);
+        };
+        auto enter = [&](QString text) {
+            for (auto ch : text) {
+                QKeyEvent key(QEvent::KeyPress, ch.toUpper().unicode(), Qt::NoModifier, QString(ch));
+                QApplication::sendEvent(&prompt, &key);
+            }
+            QKeyEvent key(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(&prompt, &key);
+        };
+        if (!waitFor("READY"))
+            return 54;
+        enter("bad");
+        if (!waitFor("RETRY"))
+            return 55;
+        enter("good");
+        if (!waitFor("ACCEPTED") || prompt.text().contains("good"))
+            return 56;
+        enter("test");
+        if (!waitFor("NEXT-test"))
+            return 57;
+    }
     // Exercise actual PTY launch with an offline stand-in for OpenSSH.
     QTemporaryDir bin;
     if (!bin.isValid())

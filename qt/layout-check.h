@@ -49,11 +49,16 @@ inline int ui::Workspace::checkLayout() {
     if (height != 332)
         return 82;
     for (QString action : {"collapse", "expand"}) {
+        int before = vertical->widget(0)->height();
         invoke(action);
         pump();
+        if (action == "collapse" && (sessions->height() >= 80 ||
+            vertical->widget(0)->height() <= before || !tabs->tabBar()->isVisible() ||
+            tabs->currentWidget()->isVisible()))
+            return 97;
         invoke(action);
         pump();
-        if (sessions->height() != height)
+        if (sessions->height() != height || !tabs->currentWidget()->isVisible())
             return 83;
     }
     toggleGroups->click();

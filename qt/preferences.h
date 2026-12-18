@@ -156,6 +156,7 @@ class Preferences : public QDialog {
         body->addWidget(scroll, 1);
         list->addWidget(label("Акцентный цвет", "heading"));
         auto swatches = row(list);
+        swatches->setSpacing(10);
         auto custom = new QPushButton;
         custom->setAutoDefault(false);
         custom->setMinimumWidth(155);

@@ -2,7 +2,7 @@ QWidget { color:#e3e6f1; font-size:13px; }
 QWidget#window,QDialog,QMenu,QMessageBox,QInputDialog { background:#17191f; }
 QWidget#sidebar,QTreeWidget { background:#12141a; }
 QTreeWidget { border:none; outline:none; padding:4px; }
-QTreeWidget::item { padding:8px 3px; border-radius:6px; }
+QTreeWidget::item { padding:8px 3px; border:none; border-radius:0; }
 QTreeWidget::item:hover,QPushButton:hover,QMenu::item:selected {background:#2b303b}
 QTreeWidget::item:selected,QPushButton:checked,QPushButton#play {background:#263849;color:#97d1ff}
 QPushButton { background:transparent; color:#b8bed0; border:0; padding:7px; border-radius:7px; }
@@ -26,7 +26,11 @@ QScrollBar:vertical {width:8px;background:#17191f}
 QScrollBar::handle:vertical {background:#424957;min-height:20px;border-radius:4px}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
 QMenu::item {padding:7px 16px}
-QTreeWidget::branch:selected {background:#12141a}
+QTreeWidget::branch {border:none; border-radius:0;}
+QTreeWidget::branch:selected {background:#263849}
+QWidget#terminalTools,QTabWidget::right-corner {background:#17191f;border:none;}
+QTabBar::base {border:none;background:transparent;}
+QDialogButtonBox QPushButton {min-width:68px; margin:0 3px;}
 QTabWidget::pane {border:0;background:#10151d}
 QTabBar {qproperty-drawBase:0}
 QTabBar::tab {padding:6px 10px}

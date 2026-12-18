@@ -358,9 +358,16 @@ class Workspace : public QWidget {
         mode = value;
         tabs->setProperty("terminalMode", mode);
         vertical->widget(0)->setVisible(mode != "full");
-        sessions->setMinimumHeight(mode.isEmpty() ? 130 : 1);
-        sessions->setMaximumHeight(mode == "small" ? tabs->tabBar()->sizeHint().height() + 8
-                                                   : QWIDGETSIZE_MAX);
+        const bool collapsed = mode == "small";
+        // Hide the page stack explicitly so the terminal cannot paint under the strip.
+        if (auto stack = tabs->findChild<QStackedWidget *>(QString(), Qt::FindDirectChildrenOnly))
+            stack->setVisible(!collapsed);
+        const int strip = qMax(tabs->tabBar()->sizeHint().height(), tabs->cornerWidget()->sizeHint().height()) + 2;
+        sessions->setMaximumHeight(collapsed ? strip : QWIDGETSIZE_MAX);
+        sessions->setMinimumHeight(collapsed ? strip : 130);
+        vertical->handle(1)->setEnabled(!collapsed);
+        if (collapsed)
+            vertical->setSizes({qMax(1, vertical->height() - vertical->handleWidth() - strip), strip});
         if (mode.isEmpty()) {
             int h = qMax(130, tabs->property("normalHeight").toInt());
             vertical->setSizes({qMax(1, vertical->height() - vertical->handleWidth() - h), h});
@@ -578,14 +585,15 @@ class Workspace : public QWidget {
     }
     QTabWidget *makeTabs() {
         auto tabs = new QTabWidget;
-        tabs->setDocumentMode(true);
+        tabs->setDocumentMode(false);
+        tabs->tabBar()->setDrawBase(false);
         tabs->setProperty("remote", !str(current(), "host").isEmpty());
         tabs->setMovable(true);
 
         tabs->setMinimumSize(1, 1);
         tabs->tabBar()->setExpanding(false);
         auto tools = new QWidget;
-        tools->setStyleSheet("background:#17191f;");
+        tools->setObjectName("terminalTools");
         auto r = new QHBoxLayout(tools);
         r->setContentsMargins(0, 0, 6, 0);
         r->addWidget(button("Plus", "Новая вкладка", [=] { addTab(tabs); }));
@@ -785,10 +793,11 @@ class Workspace : public QWidget {
                                      "Сначала откройте активный сеанс терминала.");
             return;
         }
+        const auto sudoCode = code.trimmed();
         if (run && p["useSudo"].toBool() && !str(p, "credentialId").isEmpty() &&
-            !localOverride && code.contains(QRegularExpression("^sudo\\s+")) &&
-            !code.contains(QRegularExpression("[\\x00-\\x1f\\x7f]"))) {
-            runSudo(this, term, p, code);
+            !localOverride && sudoCode.contains(QRegularExpression("^sudo\\s+")) &&
+            !sudoCode.contains(QRegularExpression("[\\x00-\\x1f\\x7f]"))) {
+            runSudo(this, term, p, sudoCode);
             return;
         }
         term->pasteCommand(code, run);
@@ -884,6 +893,8 @@ class Workspace : public QWidget {
         }
         auto paletteRow = [&](QString &choice) {
             auto palette = new QHBoxLayout;
+            palette->setSpacing(10);
+            palette->setContentsMargins(0, 5, 0, 5);
             auto swatches = new QButtonGroup(&d);
             for (QString value : {"#bda6ff", "#88c7ff", "#62dbc8", "#a5dc83", "#f5cf76", "#ffab77",
                                   "#ff99bd", "#b5bdcc", ""}) {
@@ -1392,8 +1403,13 @@ class Workspace : public QWidget {
         return box;
     }
     QPoint pressed;
+    QPointer<QFrame> dropHint;
+    void clearDropHint() {
+        if (dropHint)
+            dropHint->hide();
+    }
     QString dragged, dragKind, dragType;
-    void moveItem(QString target, QString parent, bool after) {
+    bool moveItem(QString target, QString parent, bool after, bool preview = false) {
         bool project = dragKind == "projects";
         auto list = definitions(dragKind);
         auto &items = project ? projects : cards;
@@ -1401,24 +1417,26 @@ class Workspace : public QWidget {
         bool folder = dragType == "folder";
         Obj item = folder ? group(dragKind, dragged) : find(items, dragged);
         if (item.isEmpty() || dragged == target)
-            return;
+            return false;
         if (!parent.isEmpty() && str(g, "pid") != str(item, "pid"))
-            return;
+            return false;
         if (folder) {
             QSet<QString> seen{dragged};
             for (auto k = parent; !k.isEmpty(); k = str(group(dragKind, k), "parent")) {
                 if (seen.contains(k))
-                    return;
+                    return false;
                 seen.insert(k);
             }
             if (groupNameTaken(dragKind, str(item, "pid"), parent, str(item, "group"), dragged))
-                return;
+                return false;
             item["parent"] = parent;
         } else {
             item["groupId"] = parent;
             item["group"] = str(g, "group");
             item["groupColor"] = str(g, "groupColor");
         }
+        if (preview)
+            return true;
         Arr result;
         bool added = false;
         for (auto v : folder ? list : items) {
@@ -1442,6 +1460,7 @@ class Workspace : public QWidget {
             items = result;
         refresh();
         save();
+        return true;
     }
     bool dragEvent(QObject *obj, QEvent *e) {
         auto w = qobject_cast<QWidget *>(obj);
@@ -1474,10 +1493,17 @@ class Workspace : public QWidget {
             auto data = new QMimeData;
             data->setData("application/x-t-launcher", dragged.toUtf8());
             drag.setMimeData(data);
+            QRect source = tree ? tree->visualItemRect(tree->itemAt(pressed)) : w->rect();
+            source.setSize(source.size().boundedTo(QSize(260, 48)));
+            drag.setPixmap(w->grab(source));
+            drag.setHotSpot(QPoint(12, 12));
             drag.exec(Qt::MoveAction);
+            clearDropHint();
             dragged.clear();
             return true;
         }
+        if (e->type() == QEvent::DragLeave)
+            clearDropHint();
         if (e->type() != QEvent::DragEnter && e->type() != QEvent::DragMove &&
             e->type() != QEvent::Drop)
             return false;
@@ -1485,15 +1511,20 @@ class Workspace : public QWidget {
         if (drop->source() != this || dragged.isEmpty() ||
             (tree == side) != (dragKind == "projects") || (!tree && dragType == "folder"))
             return false;
-        drop->acceptProposedAction();
-        if (e->type() != QEvent::Drop)
+        clearDropHint();
+        // Accept the drag on entry even over its source so Qt keeps sending moves.
+        if (e->type() == QEvent::DragEnter) {
+            drop->acceptProposedAction();
             return true;
+        }
+        drop->ignore();
+        QRect area = w->rect();
         QPoint pos = drop->position().toPoint();
         QString target, parent;
         bool after = false;
         if (tree) {
             if (auto n = tree->itemAt(pos)) {
-                auto area = tree->visualItemRect(n);
+                area = tree->visualItemRect(n);
                 target = n->data(0, Qt::UserRole + 1).toString();
                 parent = n->data(0, Qt::UserRole).toString();
                 after = pos.y() > area.center().y();
@@ -1515,7 +1546,30 @@ class Workspace : public QWidget {
             parent = groupId(other);
             after = pos.x() > w->width() / 2;
         }
-        moveItem(target, parent, after);
+        if (!moveItem(target, parent, after, true))
+            return true;
+        drop->acceptProposedAction();
+        if (e->type() == QEvent::Drop) {
+            moveItem(target, parent, after);
+            return true;
+        }
+        if (!dropHint) {
+            dropHint = new QFrame(this);
+            dropHint->setAttribute(Qt::WA_TransparentForMouseEvents);
+        }
+        bool inside = tree && target.isEmpty() && tree->itemAt(pos);
+        if (tree && !inside) {
+            int y = tree->itemAt(pos) ? (after ? area.bottom() - 2 : area.top()) : pos.y();
+            area = QRect(0, y, w->width(), 3);
+        } else if (!tree) {
+            area = QRect(after ? area.right() - 2 : 0, 0, 3, area.height());
+        }
+        area = area.intersected(w->rect());
+        dropHint->setGeometry(QRect(w->mapTo(this, area.topLeft()), area.size()));
+        dropHint->setStyleSheet(inside ? "border:2px solid " + accent + ";border-radius:4px;"
+                                       : "background:" + accent + ";border:none;");
+        dropHint->raise();
+        dropHint->show();
         return true;
     }
     int columnCount() const { return qMax(1, (scroll->viewport()->width() + 13) / 315); }
@@ -1535,7 +1589,8 @@ class Workspace : public QWidget {
         int y = scroll->verticalScrollBar()->value();
         auto content = new QWidget;
         auto grid = new QGridLayout(content);
-        grid->setContentsMargins(0, 0, 6, 12);
+        grid->setContentsMargins(0, 0, 8, 26);
+        grid->setSizeConstraint(QLayout::SetMinimumSize);
         grid->setSpacing(12);
         columns = columnCount();
         for (int i = 0; i < columns; ++i)

@@ -41,6 +41,36 @@ def windows(folder):
     licenses(folder)
 
 
+def test_mac_relauncher(current, work):
+    # Mimic Electron's fd 3 handshake and parent exit in a disposable layout.
+    relative = 'Contents/Frameworks/Electron Helper.app/Contents/MacOS/Electron Helper'
+    probe = work/'Relaunch probe.app'
+    helper = probe/relative
+    helper.parent.mkdir(parents=True)
+    shutil.copy2(current/relative, helper)
+    target = probe/'Contents/MacOS/t-launcher'
+    target.parent.mkdir()
+    target.write_text('#!/bin/sh\necho ready > "$TL_PROBE_RESULT"\n')
+    target.chmod(0o700)
+    marker = work/'restarted'
+    run(sys.executable, '-c', """
+import os, subprocess, sys
+reader, writer = os.pipe()
+with os.fdopen(reader, 'rb') as pipe:
+    subprocess.Popen(['/bin/sh', '-c', 'exec "$1" --type=relauncher 3>&1', 'sh', sys.argv[1]],
+                     stdout=writer)
+    os.close(writer)
+    assert pipe.read(1) == b'1'
+    assert not os.path.exists(os.environ['TL_PROBE_RESULT'])
+""", helper, env=dict(os.environ, TL_PROBE_RESULT=str(marker)))
+    import time
+    for _ in range(100):
+        if marker.exists() and marker.read_text().strip() == 'ready':
+            return
+        time.sleep(0.05)
+    raise RuntimeError('Legacy relaunch helper did not restart the application')
+
+
 def test_zip(archive, root, mac, bridge=None):
     # Use the production installer, including the restart path, inside a temporary folder.
     work = root/('legacy update smoke' if bridge else 'update smoke')
@@ -55,6 +85,7 @@ def test_zip(archive, root, mac, bridge=None):
         if mac:
             run('ditto', '-x', '-k', bridge, work)
             run('codesign', '--verify', '--deep', '--strict', current)
+            test_mac_relauncher(current, work)
             assert plistlib.loads((current/'Contents/Info.plist').read_bytes())['CFBundleIdentifier'] == 'local.t-launcher.desktop'
         else:
             shutil.unpack_archive(bridge, work)
@@ -128,8 +159,8 @@ def linux(root, archive):
 Version: {version}
 Architecture: amd64
 Maintainer: t-launcher
-Depends: libc6 (>= 2.35), libstdc++6, libgl1, libegl1, libfontconfig1, libfreetype6, libdbus-1-3, libx11-xcb1, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-shape0, libxcb-shm0, libxcb-sync1, libxcb-xfixes0, libxcb-xkb1, openssh-client, ca-certificates, libssl3 | libssl3t64
-Recommends: pkexec, libsecret-tools
+Depends: libc6 (>= 2.35), libstdc++6, libgl1, libegl1, libfontconfig1, libfreetype6, libdbus-1-3, libx11-xcb1, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-shape0, libxcb-shm0, libxcb-sync1, libxcb-xfixes0, libxcb-xkb1, openssh-client, libsecret-tools, ca-certificates, libssl3 | libssl3t64
+Recommends: pkexec
 Description: Native Qt terminal, command manager and SFTP client
 """)
     run('dpkg-deb', '--root-owner-group', '--build', deb, archive)
@@ -169,6 +200,13 @@ def compatibility(root, archive):
         plist.update(CFBundleIdentifier='local.t-launcher.desktop', CFBundleExecutable='t-launcher')
         info.write_bytes(plistlib.dumps(plist))
         (folder/'Contents/MacOS/t-launcher-qt').rename(folder/'Contents/MacOS/t-launcher')
+        helper = folder/'Contents/Frameworks/Electron Helper.app/Contents'
+        (helper/'MacOS').mkdir(parents=True)
+        (helper/'Info.plist').write_bytes(plistlib.dumps(dict(
+            CFBundleExecutable='Electron Helper', CFBundleIdentifier='local.t-launcher.relaunch',
+            CFBundlePackageType='APPL', CFBundleVersion=version, LSUIElement=True)))
+        run('clang', '-Os', 'qt/mac-relaunch.c', '-o', helper/'MacOS/Electron Helper')
+        run('codesign', '--force', '--sign', '-', helper.parent)
     else:
         shutil.copytree(root/name, folder)
         (folder/'t-launcher-qt.exe').rename(folder/'t-launcher.exe')

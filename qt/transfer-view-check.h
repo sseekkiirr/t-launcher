@@ -29,6 +29,28 @@ inline int ui::Workspace::checkTransferView() {
         } while (timer.elapsed() < timeout);
         return false;
     };
+    auto panel = split->widget(0);
+    auto files = panel->findChild<QListWidget *>();
+    auto hidden = panel->findChild<QCheckBox *>();
+    auto kind = panel->findChild<QComboBox *>();
+    auto filter = panel->findChild<QLineEdit *>("nameFilter");
+    if (!files || !hidden || !kind || !filter ||
+        !wait([&] { return !static_cast<FileList *>(files)->directory.isEmpty(); }))
+        return 115;
+    auto folder = new QListWidgetItem("Demo", files);
+    folder->setData(Qt::UserRole, Obj{{"dir", true}});
+    auto dot = new QListWidgetItem(".demo.txt", files);
+    dot->setSelected(true);
+    filter->setText("DEMO");
+    if (!dot->isHidden() || dot->isSelected() || folder->isHidden())
+        return 116;
+    hidden->setChecked(true);
+    kind->setCurrentIndex(1);
+    if (dot->isHidden() || !folder->isHidden() || split->widget(1)->findChild<QCheckBox *>()->isChecked())
+        return 117;
+    kind->setCurrentIndex(2);
+    if (!dot->isHidden() || folder->isHidden())
+        return 118;
     // Synthetic UI events only. No transfer is submitted to the file worker.
     auto progress = [&](int done, QString phase = "copying") {
         service->update("transfer-progress", {{"job", "sample"}, {"phase", phase},
@@ -72,7 +94,8 @@ inline int ui::Workspace::checkTransferView() {
     service->shutdown();
     Workspace restored(QFileInfo(file).absolutePath(), true);
     auto saved = restored.explorers.value(active);
-    if (!saved || !saved->view()["two"].toBool())
+    if (!saved || !saved->view()["two"].toBool() ||
+        !saved->view()["panels"].toArray().first()["showHidden"].toBool())
         return 111;
     saved->findChild<QPushButton *>("dualPane")->click();
     restored.remember();

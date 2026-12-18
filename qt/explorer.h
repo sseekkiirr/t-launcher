@@ -26,7 +26,8 @@ class FileList : public QListWidget {
     void startDrag(Qt::DropActions) override {
         Arr files;
         for (auto item : selectedItems())
-            files.append(item->data(Qt::UserRole).toJsonObject());
+            if (!item->isHidden())
+                files.append(item->data(Qt::UserRole).toJsonObject());
         if (files.isEmpty())
             return;
         QDrag drag(this);
@@ -79,6 +80,23 @@ class Explorer : public QWidget {
         QLabel *message = label("", "muted");
         QPushButton *location = nullptr, *up = nullptr, *open = nullptr;
         QLineEdit *address = new QLineEdit;
+        QLineEdit *filter = new QLineEdit;
+        QComboBox *kind = new QComboBox;
+        QCheckBox *hidden = new QCheckBox("Скрытые");
+        void applyFilter() {
+            const QString query = filter->text().trimmed();
+            for (int i = 0; i < list->count(); ++i) {
+                auto item = list->item(i);
+                const auto name = item->text();
+                const bool dir = item->data(Qt::UserRole).toJsonObject()["dir"].toBool();
+                bool show = (hidden->isChecked() || !name.startsWith('.')) &&
+                            (kind->currentIndex() == 0 || kind->currentIndex() == (dir ? 2 : 1)) &&
+                            name.contains(query, Qt::CaseInsensitive);
+                if (!show)
+                    item->setSelected(false);
+                item->setHidden(!show);
+            }
+        }
         QString parent;
         int serial = 0;
         bool deferred = false;
@@ -159,6 +177,22 @@ class Explorer : public QWidget {
                 [this, i] { context(i, {{"path", panes[i].address->text()}, {"dir", true}}); });
         bar->addWidget(p.address, 1);
         bar->addWidget(button("RefreshCw", "Обновить", [this, i] { load(i); }));
+        auto filters = row(layout);
+        p.filter->setObjectName("nameFilter");
+        p.filter->setPlaceholderText("Имя или расширение");
+        p.filter->setClearButtonEnabled(true);
+        p.filter->setMinimumWidth(45);
+        p.kind->addItems({"Все типы", "Файлы", "Папки"});
+        p.hidden->setToolTip("Показывать скрытые файлы и папки");
+        p.hidden->setAccessibleName(p.hidden->toolTip());
+        p.hidden->setChecked(saved["showHidden"].toBool());
+        filters->addWidget(p.filter, 1);
+        filters->addWidget(p.kind);
+        filters->addWidget(p.hidden);
+        auto filter = [this, i] { panes[i].applyFilter(); };
+        connect(p.filter, &QLineEdit::textChanged, this, filter);
+        connect(p.kind, &QComboBox::currentIndexChanged, this, filter);
+        connect(p.hidden, &QCheckBox::toggled, this, filter);
         p.open = button(
             "Plug", "Открыть файлы по SSH", [this, i] { load(i); },
             "Открыть файлы по SSH · " + str(project, "host"));
@@ -227,7 +261,7 @@ class Explorer : public QWidget {
     Obj view() const {
         Arr panels;
         for (auto &p : panes)
-            panels.append(Obj{{"local", p.list->local}, {"folder", p.folder()}});
+            panels.append(Obj{{"local", p.list->local}, {"folder", p.folder()}, {"showHidden", p.hidden->isChecked()}});
         return {{"two", two->isChecked()},
                 {"panels", panels},
                 {"split", QString::fromLatin1(split->saveState().toBase64())}};
@@ -295,6 +329,7 @@ class Explorer : public QWidget {
                               n->setData(Qt::UserRole, f);
                               n->setToolTip(str(f, "path").toHtmlEscaped());
                           }
+                          p.applyFilter();
                       });
     }
 };

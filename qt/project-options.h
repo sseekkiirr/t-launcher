@@ -10,7 +10,113 @@ inline QString shellDirectory(QString folder) {
         return "\"$HOME\"/" + shellQuote(folder.mid(2));
     return shellQuote(folder);
 }
+using PasswordReady = std::function<void(QByteArray)>;
+inline void lookupSudo(QProcess *proc, QString token, PasswordReady deliver) {
+#ifdef Q_OS_LINUX
+    // Secret Service can wait for a locked keyring. Keep the UI responsive.
+    if (QUuid(token).isNull()) {
+        deliver({});
+        return;
+    }
+    auto lookup = new QProcess(proc);
+    QObject::connect(lookup, &QProcess::finished, proc, [=](int status, QProcess::ExitStatus exit) {
+        auto bytes = lookup->readAllStandardOutput();
+        if (bytes.endsWith('\n'))
+            bytes.chop(1);
+        deliver(status == 0 && exit == QProcess::NormalExit ? std::move(bytes) : QByteArray{});
+        lookup->deleteLater();
+    });
+    QObject::connect(lookup, &QProcess::errorOccurred, proc, [=](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart)
+            deliver({});
+    });
+    QTimer::singleShot(15000, lookup, &QProcess::kill);
+    lookup->setStandardInputFile(QProcess::nullDevice());
+    lookup->start("/usr/bin/secret-tool", {"lookup", "application", "t-launcher-qt", "project", token});
+#else
+    Q_UNUSED(proc);
+    QByteArray bytes;
+    if (!credential(token, "get", bytes))
+        bytes.clear();
+    deliver(std::move(bytes));
+#endif
+}
+
+// Never paste a credential into the interactive shell. Only the isolated process
+// that produced this invocation's prompt receives a single password line.
+inline void watchSudo(Terminal *term, QProcess *proc, QByteArray marker,
+                      std::function<void(QProcess *, PasswordReady)> lookupPassword) {
+    term->sudoProcess = proc;
+    auto pending = std::make_shared<QByteArray>();
+    auto expire = new QTimer(proc);
+    expire->setSingleShot(true);
+    QObject::connect(expire, &QTimer::timeout, proc, [=] {
+        // NOPASSWD commands may already be running. Close stdin without killing them.
+        proc->setProperty("expired", true);
+        proc->closeWriteChannel();
+        term->message("[sudo · нет запроса пароля. Для ручного ввода используйте «Вставить».]");
+    });
+    QObject::connect(proc, &QProcess::started, proc, [=] { expire->start(20000); });
+    QObject::connect(proc, &QProcess::readyReadStandardError, proc, [=] {
+        *pending += proc->readAllStandardError();
+        if (!pending->contains(marker)) {
+            if (pending->size() > 16384) {
+                int n = pending->size() - marker.size();
+                term->message(QString::fromUtf8(pending->left(n)));
+                pending->remove(0, n);
+            }
+            return;
+        }
+        expire->stop();
+        const bool repeated = proc->property("answered").toBool() || pending->count(marker) > 1;
+        pending->replace(marker, "");
+        if (repeated || proc->property("expired").toBool()) {
+            term->message("[sudo · пароль не принят. Проверьте пароль в настройках проекта.]");
+            proc->kill();
+            return;
+        }
+        proc->setProperty("answered", true);
+        auto deliver = [=](QByteArray secret) {
+            if (proc->state() != QProcess::Running) {
+                secret.fill(0);
+                return;
+            }
+            if (secret.isEmpty() || secret.contains('\n') || secret.contains('\r')) {
+                term->message("[sudo · пароль недоступен. Проверьте системное хранилище.]");
+                proc->kill();
+            } else {
+                proc->write(secret);
+                proc->write("\n");
+                proc->closeWriteChannel();
+            }
+            secret.fill(0);
+        };
+        lookupPassword(proc, deliver);
+    });
+    QObject::connect(proc, &QProcess::readyReadStandardOutput, proc, [=] {
+        expire->stop();
+        term->message(QString::fromUtf8(proc->readAllStandardOutput()));
+    });
+    QObject::connect(proc, &QProcess::finished, proc, [=](int status) {
+        expire->stop();
+        term->message(QString::fromUtf8(*pending) + QString("\n[sudo · код %1]").arg(status));
+        term->sudoProcess.clear();
+        proc->deleteLater();
+    });
+    QObject::connect(proc, &QProcess::errorOccurred, proc, [=](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) {
+            term->message(proc->errorString());
+            term->sudoProcess.clear();
+            proc->deleteLater();
+        }
+    });
+}
 inline void runSudo(QWidget *owner, Terminal *term, Obj project, QString code) {
+    if (term->sudoProcess) {
+        term->message("[sudo уже выполняется · Ctrl+C для отмены]");
+        term->setFocus();
+        return;
+    }
     auto host = str(project, "host"), folder = str(project, "folder");
     QMessageBox confirm(QMessageBox::Warning, "sudo", "Использовать пароль sudo?",
                         QMessageBox::Cancel, owner);
@@ -24,40 +130,17 @@ inline void runSudo(QWidget *owner, Terminal *term, Obj project, QString code) {
     if (confirm.clickedButton() != run || !target)
         return;
     auto marker = id();
-    auto cmd = "sudo -k -S -p " + marker + " " + code.mid(4).trimmed();
+    auto cmd = (host.isEmpty() ? QString("/usr/bin/sudo") : QString("sudo")) +
+               " -k -S -p " + marker + " " + code.mid(4).trimmed();
     auto proc = new QProcess(term);
-    auto data = std::make_shared<QByteArray>();
-    auto token = str(project, "credentialId");
-    QObject::connect(proc, &QProcess::readyReadStandardError, proc, [=] {
-        *data += proc->readAllStandardError();
-        if (!proc->property("answered").toBool() && data->contains(marker.toUtf8())) {
-            proc->setProperty("answered", true);
-            data->replace(marker.toUtf8(), "");
-            QByteArray secret;
-            if (credential(token, "get", secret) && !secret.isEmpty()) {
-                proc->write(secret);
-                proc->write("\n");
-            } else {
-                proc->kill();
-                *data += "Не удалось прочитать пароль из системного хранилища.";
-            }
-            secret.fill(0);
-            proc->closeWriteChannel();
-        }
+    watchSudo(term, proc, marker.toUtf8(), [token = str(project, "credentialId")](QProcess *p, PasswordReady ready) {
+        lookupSudo(p, token, ready);
     });
-    QObject::connect(proc, &QProcess::readyReadStandardOutput, proc,
-                     [=] { term->message(QString::fromUtf8(proc->readAllStandardOutput())); });
-    QObject::connect(proc, &QProcess::finished, proc, [=](int status) {
-        term->message(QString::fromUtf8(*data) + QString("\n[sudo · код %1]").arg(status));
-        proc->deleteLater();
-    });
-    QObject::connect(proc, &QProcess::errorOccurred, proc, [=](QProcess::ProcessError e) {
-        if (e == QProcess::FailedToStart) {
-            term->message(proc->errorString());
-            proc->deleteLater();
-        }
-    });
-    term->message("[sudo · " + folder + "]");
+    term->message("[sudo · " + folder + " · Ctrl+C для отмены]");
+    term->setFocus();
+#ifndef Q_OS_WIN
+    proc->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
+#endif
     if (host.isEmpty()) {
         if (folder.isEmpty() || folder == "~")
             folder = QDir::homePath();

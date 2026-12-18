@@ -104,6 +104,12 @@ class Terminal : public QWidget {
         return QWidget::event(e);
     }
     void keyPressEvent(QKeyEvent *e) override {
+        if (sudoProcess && e->key()==Qt::Key_C &&
+            (e->modifiers()==Qt::ControlModifier || e->modifiers()==Qt::MetaModifier)) {
+            sudoProcess->kill();
+            message("[sudo · отменено]");
+            return;
+        }
         const bool shortcut=e->modifiers()==(Qt::ControlModifier|Qt::ShiftModifier);
         if ((shortcut && e->key()==Qt::Key_C) || (anchor>=0 && e->matches(QKeySequence::Copy))) {
             copySelection();
@@ -170,6 +176,7 @@ class Terminal : public QWidget {
         update();
     }
 public:
+    QPointer<QProcess> sudoProcess;
     int rows=30,cols=100;
     QString text() const {
         QByteArray bytes(rows*cols*24+rows,0);
@@ -297,8 +304,31 @@ public:
 #ifdef TL_CHECK
 #include "check.h"
 #endif
+class DialogLabels final : public QObject {
+    bool eventFilter(QObject *obj, QEvent *event) override {
+        if (event->type() != QEvent::Show)
+            return false;
+        auto box = qobject_cast<QDialogButtonBox *>(obj);
+        if (!box)
+            return false;
+        using B = QDialogButtonBox;
+        static const QMap<B::StandardButton, QString> captions{
+            {B::Yes, "Да"}, {B::No, "Нет"}, {B::Ok, "ОК"}, {B::Cancel, "Отмена"},
+            {B::Save, "Сохранить"}, {B::Open, "Открыть"}, {B::Close, "Закрыть"},
+            {B::Apply, "Применить"}, {B::Retry, "Повторить"}, {B::Reset, "Сбросить"}};
+        for (auto button : box->buttons()) {
+            button->setIcon({});
+            auto key = box->standardButton(button);
+            if (captions.contains(key) && !(key == B::Ok && button->text() == "Сохранить"))
+                button->setText(captions.value(key));
+        }
+        return false;
+    }
+};
 int main(int argc,char **argv) {
     QApplication app(argc,argv);
+    DialogLabels labels;
+    app.installEventFilter(&labels);
     auto args=app.arguments().mid(1);
     if(args.value(0)=="--migration-check") {
         try { return ui::migrationCheck(); }
