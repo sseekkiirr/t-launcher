@@ -1578,7 +1578,8 @@ class Workspace : public QWidget {
         dropHint->show();
         return true;
     }
-    int columnCount() const { return qMax(1, (scroll->viewport()->width() + 13) / 315); }
+    int cardInset() const { return groups->isHidden() ? 0 : 12; }
+    int columnCount() const { return qMax(1, (scroll->viewport()->width() - cardInset() + 13) / 315); }
     bool eventFilter(QObject *obj, QEvent *e) override {
         if (obj != scroll->viewport() && dragEvent(obj, e))
             return true;
@@ -1595,7 +1596,7 @@ class Workspace : public QWidget {
         int y = scroll->verticalScrollBar()->value();
         auto content = new QWidget;
         auto grid = new QGridLayout(content);
-        grid->setContentsMargins(0, 0, 8, 26);
+        grid->setContentsMargins(cardInset(), 0, 8, 26);
         grid->setSizeConstraint(QLayout::SetMinimumSize);
         grid->setSpacing(12);
         columns = columnCount();
@@ -1817,6 +1818,7 @@ class Workspace : public QWidget {
         toggleGroups = button("PanelLeft", "Группы команд", [this] {
             hideGroups = !hideGroups;
             groups->setVisible(!hideGroups);
+            render();
         });
         tools->addWidget(toggleGroups);
         tools->addWidget(label("Команды", "heading"));

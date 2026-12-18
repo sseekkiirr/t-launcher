@@ -182,6 +182,14 @@ inline int ui::Workspace::checkGroups() {
         groups->topLevelItem(1)->text(1) != "1")
         return 57;
     filters->button(0)->click();
+    if (scroll->widget()->layout()->contentsMargins().left() != 12)
+        return 146;
+    toggleGroups->click();
+    if (scroll->widget()->layout()->contentsMargins().left() != 0)
+        return 147;
+    toggleGroups->click();
+    if (scroll->widget()->layout()->contentsMargins().left() != 12)
+        return 148;
     groups->itemClicked(groups->topLevelItem(1), 0);
     if (selected != ungrouped || scroll->widget()->findChildren<QFrame *>("card").size() != 1)
         return 58;
