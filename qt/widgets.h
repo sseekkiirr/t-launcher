@@ -61,6 +61,118 @@ inline QString tint(Obj c, QString group) {
             return QColor(s).name();
     return accent;
 }
+inline QWidget *colorPicker(QString &choice) {
+    auto field = new QWidget;
+    auto layout = new QHBoxLayout(field);
+    layout->setContentsMargins(0, 3, 0, 3);
+    layout->setSpacing(8);
+    auto presets = new QButtonGroup(field);
+    auto custom = button("", "Выбрать свой цвет", [] {}, "Свой…");
+    auto automatic = button("", "Использовать цвет по умолчанию", [&choice] { choice.clear(); }, "Авто");
+    automatic->setObjectName("autoColor");
+    custom->setObjectName("customColor");
+    automatic->setFixedSize(54, 30);
+    custom->setFixedSize(76, 30);
+    for (QString value : {"#bda6ff", "#88c7ff", "#62dbc8", "#a5dc83", "#f5cf76", "#ffab77",
+                          "#ff99bd", "#b5bdcc"}) {
+        auto b = button("", value, [value, &choice] { choice = value; });
+        b->setObjectName("colorPreset");
+        b->setFixedSize(20, 20);
+        b->setCheckable(true);
+        presets->addButton(b);
+        b->setStyleSheet("QPushButton{padding:0;background:" + value +
+                         ";border-radius:10px} QPushButton:hover{border:1px solid white}"
+                         "QPushButton:checked{border:3px solid white}");
+        b->setChecked(value == choice);
+        layout->addWidget(b);
+    }
+    for (auto b : {custom, automatic}) {
+        b->setCheckable(true);
+        presets->addButton(b);
+        layout->addWidget(b);
+    }
+    layout->addStretch();
+    automatic->setChecked(choice.isEmpty());
+    auto preview = [custom](QColor color) {
+        QPixmap dot(32, 32);
+        dot.fill(Qt::transparent);
+        QPainter painter(&dot);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setBrush(color);
+        painter.setPen(QPen(QColor("#b8bed0"), 2));
+        painter.drawEllipse(2, 2, 28, 28);
+        painter.end();
+        dot.setDevicePixelRatio(2);
+        custom->setIcon(QIcon(dot));
+        custom->setToolTip("Свой цвет · " + color.name());
+    };
+    if (!presets->checkedButton() && QColor::isValidColorName(choice)) {
+        preview(QColor(choice));
+        custom->setChecked(true);
+    }
+    QObject::connect(custom, &QPushButton::pressed, field, [=] {
+        custom->setProperty("previousColor", presets->checkedId());
+    });
+    QObject::connect(custom, &QPushButton::clicked, field, [=, &choice] {
+        auto color = QColorDialog::getColor(QColor(choice.isEmpty() ? accent : choice), field,
+                                             "Свой цвет", QColorDialog::DontUseNativeDialog);
+        if (color.isValid()) {
+            choice = color.name();
+            preview(color);
+        } else if (auto previous = presets->button(custom->property("previousColor").toInt()))
+            previous->setChecked(true);
+    });
+    return field;
+}
+
+class NavigationTree : public QTreeWidget {
+    QPersistentModelIndex hovered;
+    void paintStrip(QPainter *p, QRect rect, const QModelIndex &index) const {
+        if (selectionModel()->isSelected(index)) {
+            QColor fill(accent);
+            fill.setAlpha(48);
+            p->fillRect(rect, QColor("#12141a"));
+            p->fillRect(rect, fill);
+        } else if (hovered == index)
+            p->fillRect(rect, QColor("#2b303b"));
+    }
+    void drawBranches(QPainter *p, const QRect &rect, const QModelIndex &index) const override {
+        paintStrip(p, rect, index);
+        if (!model()->hasChildren(index))
+            return;
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        p->translate(rect.right() - indentation() / 2 + 1, rect.center().y());
+        if (isExpanded(index))
+            p->rotate(90);
+        p->setPen(QPen(QColor("#b5bdcc"), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p->drawPolyline(QPolygonF{{-2, -4}, {2, 0}, {-2, 4}});
+        p->restore();
+    }
+    bool viewportEvent(QEvent *event) override {
+        if (event->type() == QEvent::MouseMove || event->type() == QEvent::Leave) {
+            QModelIndex next;
+            if (event->type() == QEvent::MouseMove)
+                next = indexAt(static_cast<QMouseEvent *>(event)->pos()).siblingAtColumn(0);
+            if (hovered != next) {
+                hovered = next;
+                viewport()->update();
+            }
+        }
+        return QTreeWidget::viewportEvent(event);
+    }
+    void drawRow(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        // Paint one continuous strip across indentation, label and count.
+        paintStrip(p, QRect(0, option.rect.y(), viewport()->width(), option.rect.height()), index);
+        QTreeWidget::drawRow(p, option, index);
+    }
+  public:
+    NavigationTree() {
+        setObjectName("navigation");
+        setMouseTracking(true);
+        setSelectionBehavior(QAbstractItemView::SelectRows);
+    }
+};
 class CardText : public QWidget {
     QString value;
     bool compact;

@@ -196,7 +196,7 @@ class Workspace : public QWidget {
     QHash<QString, CommandView> commandViews;
     Obj db;
     Arr projects, cards;
-    QTreeWidget *side = new QTreeWidget, *groups = new QTreeWidget;
+    QTreeWidget *side = new NavigationTree, *groups = new NavigationTree;
     QLineEdit *search = new QLineEdit;
     QScrollArea *scroll = new QScrollArea;
     QSplitter *outer = new QSplitter, *horizontal = new QSplitter,
@@ -891,30 +891,8 @@ class Workspace : public QWidget {
             common->setEnabled(!folder || fresh);
             form.addRow(common);
         }
-        auto paletteRow = [&](QString &choice) {
-            auto palette = new QHBoxLayout;
-            palette->setSpacing(10);
-            palette->setContentsMargins(0, 5, 0, 5);
-            auto swatches = new QButtonGroup(&d);
-            for (QString value : {"#bda6ff", "#88c7ff", "#62dbc8", "#a5dc83", "#f5cf76", "#ffab77",
-                                  "#ff99bd", "#b5bdcc", ""}) {
-                auto b =
-                    button("", value, [&, value] { choice = value; }, value.isEmpty() ? "Авто" : "");
-                b->setCheckable(true);
-                swatches->addButton(b);
-                if (!value.isEmpty()) {
-                    b->setFixedSize(24, 24);
-                    b->setStyleSheet(
-                        "QPushButton{background:" + value +
-                        ";border-radius:12px} QPushButton:checked{border:3px solid white}");
-                }
-                b->setChecked(value == choice);
-                palette->addWidget(b);
-            }
-            return palette;
-        };
         if (!project || folder)
-            form.addRow(folder ? "Цвет группы" : "Цвет команды", paletteRow(color));
+            form.addRow(folder ? "Цвет группы" : "Цвет команды", colorPicker(color));
         auto combo = new QComboBox;
         auto populate = [&] {
             combo->clear();
@@ -959,7 +937,7 @@ class Workspace : public QWidget {
             form.addRow(createGroup);
             newName = field("Название группы", {});
             newName->setObjectName("newGroupName");
-            auto colors = paletteRow(newColor);
+            auto colors = colorPicker(newColor);
             form.addRow("Цвет группы", colors);
             auto showGroup = [=, &form](bool visible) {
                 form.setRowVisible(newName, visible);

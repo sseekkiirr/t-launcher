@@ -63,8 +63,41 @@ inline int ui::Workspace::checkGroups() {
         if (!warning || !message.contains("«B»") || definitions(kind).size() != 3)
             return 61;
         warning = false;
-        fill("Renamed");
+        bool paletteOk = false;
+        QTimer::singleShot(0, [&] {
+            auto d = QApplication::activeModalWidget();
+            auto dots = d->findChildren<QPushButton *>("colorPreset");
+            auto custom = d->findChild<QPushButton *>("customColor");
+            auto automatic = d->findChild<QPushButton *>("autoColor");
+            if (dots.size() != 8 || !custom || !automatic) {
+                d->close();
+                return;
+            }
+            paletteOk = automatic->width() <= 60 && automatic->isChecked();
+            for (int i = 1; i < dots.size(); ++i)
+                paletteOk &= dots[i]->x() - dots[i-1]->geometry().right() >= 7;
+            dots.first()->click();
+            QTimer::singleShot(0, [] {
+                if (auto picker = qobject_cast<QColorDialog *>(QApplication::activeModalWidget()))
+                    picker->reject();
+            });
+            custom->click();
+            paletteOk &= dots.first()->isChecked();
+            automatic->click();
+            QTimer::singleShot(0, [] {
+                if (auto picker = qobject_cast<QColorDialog *>(QApplication::activeModalWidget())) {
+                    picker->setCurrentColor(QColor("#37c495"));
+                    picker->accept();
+                }
+            });
+            custom->click();
+            paletteOk &= custom->isChecked();
+            d->findChild<QLineEdit *>("itemName")->setText("Renamed");
+            d->findChild<QPushButton *>("primary")->click();
+        });
         edit(kind, a, {}, true);
+        if (!paletteOk || definitions(kind).first()["groupColor"] != "#37c495")
+            return 120;
         if (warning || definitions(kind).first()["group"].toString() != "Renamed" ||
             definitions(kind).first()["groupId"].toString() != "a")
             return 52;
@@ -82,6 +115,18 @@ inline int ui::Workspace::checkGroups() {
         if (kind == "cards" && (!groups->currentItem() ||
             groups->currentItem()->data(0, Qt::UserRole).toString() != groupId(group)))
             return 65;
+    }
+    // The indent, title and counter must share the same selected-row background.
+    for (auto tree : {side, groups}) {
+        auto view = tree->viewport();
+        QRect row = tree->visualItemRect(tree->currentItem());
+        if (!row.isValid())
+            return 121;
+        auto pixels = view->grab(QRect(0, row.top(), view->width(), row.height())).toImage();
+        auto fill = pixels.pixelColor(3, 4);
+        if (fill == QColor("#12141a") || fill != pixels.pixelColor(pixels.width() / 2, 4) ||
+            fill != pixels.pixelColor(pixels.width() - 4, 4))
+            return 122;
     }
     // Deliberately insert a parent project after its nested child in storage.
     auto nestedId = active;
