@@ -111,7 +111,37 @@ inline void watchSudo(Terminal *term, QProcess *proc, QByteArray marker,
         }
     });
 }
-inline void runSudo(QWidget *owner, Terminal *term, Obj project, QString code) {
+#ifndef Q_OS_WIN
+// A private controlling tty scopes sudo's timestamp to this command. Only sudo -v
+// reads the password pipe. The program itself runs as the original user.
+inline bool privateSudoSession(QProcess *proc, Terminal *term) {
+    int master, slave;
+    if (::openpty(&master, &slave, nullptr, nullptr, nullptr) != 0)
+        return false;
+    ::fcntl(master, F_SETFD, FD_CLOEXEC);
+    ::fcntl(slave, F_SETFD, FD_CLOEXEC);
+    QObject::connect(proc, &QObject::destroyed, [master, slave] {
+        ::close(master);
+        ::close(slave);
+    });
+    proc->setChildProcessModifier([slave] {
+        if (::setsid() < 0 || ::ioctl(slave, TIOCSCTTY, 0) < 0)
+            _exit(125);
+    });
+    auto tty = new QSocketNotifier(master, QSocketNotifier::Read, proc);
+    QObject::connect(tty, &QSocketNotifier::activated, proc, [=] {
+        char data[4096];
+        auto n = ::read(master, data, sizeof(data));
+        if (n <= 0)
+            tty->setEnabled(false);
+        else
+            term->message(QString::fromUtf8(data, n));
+    });
+    return true;
+}
+#endif
+
+inline void runSudo(QWidget *owner, Terminal *term, Obj project, QString code, bool validate = false) {
     if (term->sudoProcess) {
         term->message("[sudo уже выполняется · Ctrl+C для отмены]");
         term->setFocus();
@@ -120,6 +150,8 @@ inline void runSudo(QWidget *owner, Terminal *term, Obj project, QString code) {
     auto host = str(project, "host"), folder = str(project, "folder");
     QMessageBox confirm(QMessageBox::Warning, "sudo", "Использовать пароль sudo?",
                         QMessageBox::Cancel, owner);
+    if (validate)
+        confirm.setText("Подтвердить sudo и запустить команду от вашего пользователя?");
     confirm.setTextFormat(Qt::PlainText);
     confirm.setInformativeText((host.isEmpty() ? QString("Этот компьютер") : host) + " · " +
                                folder + "\n" + code);
@@ -133,14 +165,25 @@ inline void runSudo(QWidget *owner, Terminal *term, Obj project, QString code) {
     auto cmd = (host.isEmpty() ? QString("/usr/bin/sudo") : QString("sudo")) +
                " -k -S -p " + marker + " " + code.mid(4).trimmed();
     auto proc = new QProcess(term);
+#ifndef Q_OS_WIN
+    if (validate) {
+        if (!host.isEmpty() || !privateSudoSession(proc, term)) {
+            term->message("[sudo · не удалось создать отдельный сеанс]");
+            delete proc;
+            return;
+        }
+        cmd = "/usr/bin/sudo -S -p " + marker +
+              " -v && { /usr/bin/sudo -n -v </dev/null || exit 1; exec /bin/sh -c " +
+              shellQuote(code) + " </dev/null; }";
+    } else {
+        proc->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
+    }
+#endif
     watchSudo(term, proc, marker.toUtf8(), [token = str(project, "credentialId")](QProcess *p, PasswordReady ready) {
         lookupSudo(p, token, ready);
     });
     term->message("[sudo · " + folder + " · Ctrl+C для отмены]");
     term->setFocus();
-#ifndef Q_OS_WIN
-    proc->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
-#endif
     if (host.isEmpty()) {
         if (folder.isEmpty() || folder == "~")
             folder = QDir::homePath();

@@ -84,6 +84,39 @@ inline int ui::Workspace::checkSafety() {
     for (QString name : {"Вставить", "Выполнить"})
         if (!dialog(QMessageBox::Ok, [&] { click(scroll->widget(), name); }) || !input.isEmpty())
             return 34;
+    // Follow the actual card click through project settings, cancelling before any keyring read.
+    auto localProject = project;
+    localProject["host"] = "";
+    localProject["credentialId"] = id();
+    localProject["useSudo"] = true;
+    put(projects, localProject);
+    auto originalCards = cards;
+    auto sample = cards.first().toObject();
+    sample["code"] = "sudo /usr/bin/id -un";
+    cards = Arr{sample};
+    render();
+    if (!dialog(QMessageBox::Cancel, [&] { click(scroll->widget(), "Выполнить"); }) ||
+        !input.isEmpty() || term->sudoProcess)
+        return 149;
+#ifndef Q_OS_WIN
+    sample["code"] = "example-client connect";
+    sample["validateSudo"] = true;
+    cards = Arr{sample};
+    render();
+    if (!dialog(QMessageBox::Cancel, [&] { click(scroll->widget(), "Выполнить"); }) ||
+        !input.isEmpty() || term->sudoProcess)
+        return 150;
+    sample["validateSudo"] = false;
+    cards = Arr{sample};
+    render();
+    if (dialog(QMessageBox::Cancel, [&] { click(scroll->widget(), "Выполнить"); }) ||
+        input != "example-client connect\r")
+        return 151;
+    input.clear();
+#endif
+    cards = originalCards;
+    put(projects, project);
+    render();
     issue("echo test", true, {});
     if (input != "echo test\r")
         return 35;
@@ -102,6 +135,30 @@ inline int ui::Workspace::checkSafety() {
         input != "\033[200~echo first\necho second\033[201~")
         return 38;
     input.clear();
+    for (int i = 0; i < term->rows + 4; ++i)
+        term->message("copy-test");
+    term->offset = 2;
+    term->anchor = 0;
+    term->end = 8;
+    auto selection = term->selectedText();
+    for (int keyCode : {Qt::Key_Control, Qt::Key_Shift}) {
+        QKeyEvent press(QEvent::KeyPress, keyCode, Qt::ControlModifier);
+        QApplication::sendEvent(term, &press);
+    }
+    QPointF point(30, 20);
+    QMouseEvent right(QEvent::MouseButtonPress, point, point, Qt::RightButton,
+                      Qt::RightButton, Qt::NoModifier);
+    QApplication::sendEvent(term, &right);
+    if (selection.isEmpty() || term->offset != 2 || term->selectedText() != selection)
+        return 152;
+#if defined(TL_CHECK) && defined(Q_OS_LINUX)
+    QKeyEvent copy(QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier);
+    QApplication::sendEvent(term, &copy);
+    if (QApplication::clipboard()->text() != selection || term->offset != 2)
+        return 153;
+#endif
+    term->offset = 0;
+    term->anchor = -1;
     setTabName(tabs, 1, "SSH 1");
     remember();
     save();

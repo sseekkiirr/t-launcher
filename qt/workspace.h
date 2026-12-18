@@ -800,7 +800,7 @@ class Workspace : public QWidget {
     static bool invalidCommand(const QString &text) {
         return text.contains(QRegularExpression("[\\x00-\\x08\\x0b-\\x1f\\x7f]"));
     }
-    void issue(QString code, bool run, const QString &pid) {
+    void issue(QString code, bool run, const QString &pid, bool validate = false) {
         auto tabs = terminals.value(active);
         auto page = static_cast<QStackedWidget *>(tabs->currentWidget());
         if (mode == "small")
@@ -820,10 +820,15 @@ class Workspace : public QWidget {
             return;
         }
         const auto sudoCode = code.trimmed();
+        const bool direct = sudoCode.contains(QRegularExpression("^sudo +"));
+#ifdef Q_OS_WIN
+        validate = false;
+#endif
+        validate = validate && str(p, "host").isEmpty() && !direct;
         if (run && p["useSudo"].toBool() && !str(p, "credentialId").isEmpty() &&
-            !localOverride && sudoCode.contains(QRegularExpression("^sudo\\s+")) &&
+            !localOverride && (direct || validate) &&
             !sudoCode.contains(QRegularExpression("[\\x00-\\x1f\\x7f]"))) {
-            runSudo(this, term, p, sudoCode);
+            runSudo(this, term, p, sudoCode, validate);
             return;
         }
         term->pasteCommand(code, run);
@@ -880,6 +885,7 @@ class Workspace : public QWidget {
         QCheckBox *rememberView = nullptr, *automatic = nullptr, *common = nullptr;
         QComboBox *glyph = nullptr;
         QPlainTextEdit *code = nullptr;
+        QCheckBox *validateSudo = nullptr;
         QString color = str(item, folder ? "groupColor" : "color");
         if (!folder && project) {
             host = field("SSH-хост", str(item, "host"));
@@ -904,6 +910,15 @@ class Workspace : public QWidget {
             new ShellHighlight(code->document());
             code->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
             form.addRow("Команда", code);
+#ifndef Q_OS_WIN
+            if (str(current(), "host").isEmpty()) {
+                validateSudo = new QCheckBox("Программа сама вызывает sudo");
+                validateSudo->setToolTip("Подтвердить sudo до запуска однострочной команды. "
+                                          "Используется разрешённый пароль локального проекта.");
+                validateSudo->setChecked(item["validateSudo"].toBool());
+                form.addRow(validateSudo);
+            }
+#endif
             glyph = new QComboBox;
             for (QString g : {"Shell", "Folder", "Files", "HardDrive", "Monitor", "GitBranch",
                               "Box", "Cloud", "Database", "Rocket", "Star", "Server", "Globe"})
@@ -1180,6 +1195,7 @@ class Workspace : public QWidget {
                 return;
             }
             item["code"] = code->toPlainText();
+            if (validateSudo) item["validateSudo"] = validateSudo->isChecked();
             item["desc"] = desc->text();
             item["icon"] = glyph->currentText();
             item["pid"] = scope;
@@ -1401,7 +1417,7 @@ class Workspace : public QWidget {
         if (syntax == "paper")
             paste->setIcon(icon("ClipboardPaste", ink[1]));
         actions->addWidget(paste, 0, Qt::AlignTop);
-        auto play = button("Play", "Выполнить", [=] { issue(code, true, str(c, "pid")); });
+        auto play = button("Play", "Выполнить", [=] { issue(code, true, str(c, "pid"), c["validateSudo"].toBool()); });
         play->setIcon(icon("Play", syntax == "paper" ? ink[2] : color));
         play->setStyleSheet(style);
         actions->addWidget(play, 0, Qt::AlignTop);

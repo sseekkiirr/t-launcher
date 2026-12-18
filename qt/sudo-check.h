@@ -13,7 +13,9 @@ inline int checkSudo() {
     Terminal term({"/bin/cat"});
     term.resize(900, 500);
     term.show();
-    for (bool wrong : {true, false}) {
+    for (int scenario : {0, 1, 2}) {
+        const bool wrong = scenario == 0;
+        const bool nested = scenario == 2;
         QByteArray value = wrong ? password + "-wrong" : password;
         if (!credential(key, "set", value))
             return 3;
@@ -28,7 +30,10 @@ inline int checkSudo() {
                         return;
                     }
         });
-        runSudo(&term, &term, project, "sudo /usr/bin/id -un");
+        term.message("\033[2J\033[H");
+        runSudo(&term, &term, project,
+                nested ? "test \"$(id -un)\" = tltest && /usr/bin/sudo -n /usr/bin/id -un"
+                       : "sudo /usr/bin/id -un", nested);
         auto proc = term.sudoProcess;
         if (!proc)
             return 5;
@@ -44,7 +49,7 @@ inline int checkSudo() {
             QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents);
         if (term.sudoProcess || !answered || term.text().contains(QString::fromUtf8(password)) ||
             term.text().contains("root") == wrong || (!wrong && status != 0)) {
-            qWarning() << "wrong case" << wrong << "answered" << answered << "exit" << status;
+            qWarning() << "nested" << nested << "wrong case" << wrong << "answered" << answered << "exit" << status;
             return 6;
         }
     }

@@ -33,16 +33,31 @@ class Terminal : public QWidget {
         const auto cell = cellAt(pos);
         return cell.y()*cols + cell.x();
     }
-    void copySelection() {
-        if(anchor<0) return;
+    QString selectedText() const {
+        if (anchor < 0) return {};
         QString data;
         for(int i=qMin(anchor,end);i<=qMax(anchor,end);i++) {
             if(i>qMin(anchor,end) && i%cols==0) data+='\n';
             auto a=cell(i/cols,i%cols);
-            if(!a.chars[0]) data+=' ';
+            if(!a.chars[0] || a.attrs.conceal) data+=' ';
             else data+=glyph(a);
         }
-        QApplication::clipboard()->setText(data);
+        return data;
+    }
+    void copySelection() {
+        if (anchor >= 0)
+            QApplication::clipboard()->setText(selectedText());
+    }
+    void contextMenuEvent(QContextMenuEvent *e) override {
+        if (mouse && anchor < 0 && !e->modifiers().testFlag(Qt::ShiftModifier))
+            return;
+        QMenu menu(this);
+        auto copy = menu.addAction("Копировать", this, &Terminal::copySelection);
+        copy->setEnabled(anchor >= 0);
+        menu.addAction("Вставить", this, [this] {
+            pasteCommand(QApplication::clipboard()->text(), false);
+        });
+        menu.exec(e->globalPos());
     }
     QTimer timer;
 
@@ -117,7 +132,10 @@ class Terminal : public QWidget {
         return QWidget::event(e);
     }
     void keyPressEvent(QKeyEvent *e) override {
-        if (sudoProcess && e->key()==Qt::Key_C &&
+        if (e->key() == Qt::Key_Control || e->key() == Qt::Key_Shift ||
+            e->key() == Qt::Key_Meta || e->key() == Qt::Key_Alt || e->key() == Qt::Key_AltGr)
+            return;
+        if (anchor < 0 && sudoProcess && e->key()==Qt::Key_C &&
             (e->modifiers()==Qt::ControlModifier || e->modifiers()==Qt::MetaModifier)) {
             sudoProcess->kill();
             message("[sudo · отменено]");
@@ -166,6 +184,8 @@ class Terminal : public QWidget {
     }
     void mousePressEvent(QMouseEvent *e) override {
         if(!mouse || e->modifiers().testFlag(Qt::ShiftModifier)) {
+            if (e->button() != Qt::LeftButton)
+                return;
             if(e->type()==QEvent::MouseButtonPress) anchor=end=index(e->pos());
             else if(end==anchor) anchor=-1;
             update();
@@ -175,7 +195,7 @@ class Terminal : public QWidget {
         vterm_mouse_button(vt,e->button()==Qt::LeftButton?1:3,e->type()==QEvent::MouseButtonPress,VTERM_MOD_NONE);
     }
     void mouseMoveEvent(QMouseEvent *e) override {
-        if(anchor>=0) {
+        if(anchor>=0 && e->buttons().testFlag(Qt::LeftButton)) {
             end=index(e->pos());
             update();
         } else if(mouse) mousePosition(e->pos());
