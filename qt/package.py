@@ -159,7 +159,7 @@ def linux(root, archive):
 Version: {version}
 Architecture: amd64
 Maintainer: t-launcher
-Depends: libc6 (>= 2.35), libstdc++6, libgl1, libegl1, libfontconfig1, libfreetype6, libdbus-1-3, libx11-xcb1, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-shape0, libxcb-shm0, libxcb-sync1, libxcb-xfixes0, libxcb-xkb1, openssh-client, libsecret-tools, ca-certificates, libssl3 | libssl3t64
+Depends: libc6 (>= 2.35), libstdc++6, libopengl0, libgl1, libegl1, libfontconfig1, libfreetype6, libdbus-1-3, libx11-xcb1, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-shape0, libxcb-shm0, libxcb-sync1, libxcb-xfixes0, libxcb-xkb1, openssh-client, libsecret-tools, ca-certificates, libssl3 | libssl3t64
 Recommends: pkexec
 Description: Native Qt terminal, command manager and SFTP client
 """)

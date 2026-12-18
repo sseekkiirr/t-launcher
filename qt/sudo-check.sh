@@ -5,7 +5,7 @@ test -f /.dockerenv
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y --no-install-recommends sudo dbus dbus-daemon gnome-keyring libsecret-tools util-linux \
-    libgl1 libegl1 libfontconfig1 libxkbcommon0 fonts-dejavu-core
+    libopengl0 libgl1 libegl1 libfontconfig1 libxkbcommon0 fonts-dejavu-core
 echo "Creating temporary account"
 useradd -m -s /bin/bash tltest
 password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
