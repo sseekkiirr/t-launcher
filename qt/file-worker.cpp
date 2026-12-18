@@ -476,7 +476,9 @@ public:
             auto entries = io.list(dir);
             for (auto it = entries.begin(); it != entries.end(); ++it)
               items.append(J{{"name", it.key()},
-                             {"dir", it.value()},
+                             {"dir", it->dir},
+                             {"size", it->dir ? 0 : it->size},
+                             {"modified", it->modified},
                              {"path", join(dir, it.key())}});
             result = {{"path", dir},
                       {"parent", QDir::cleanPath(join(dir, ".."))},

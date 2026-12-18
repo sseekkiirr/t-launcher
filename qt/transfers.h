@@ -21,10 +21,12 @@ class JobList : public QTreeWidget {
     }
 };
 
-class TransferBar : public QWidget {
+class TransferPage : public QWidget {
     FileBridge *service;
     JobList *list = new JobList;
-    QPushButton *global, *summary;
+    QPushButton *global;
+    QLabel *summary = label("", "muted");
+    int conflicts = 0;
     QComboBox *limit = new QComboBox;
     QHash<QString, Obj> jobs;
     QSet<QString> expanded;
@@ -80,7 +82,7 @@ class TransferBar : public QWidget {
         return "0 Б/с · осталось —";
     }
     void refreshEstimates() {
-        if (list->isHidden() || samples.isEmpty())
+        if (!list->isVisible() || samples.isEmpty())
             return;
         auto now = clock.elapsed();
         for (int i = 0; i < list->topLevelItemCount(); ++i) {
@@ -153,10 +155,22 @@ class TransferBar : public QWidget {
         global->setText(paused ? "Продолжить очередь" : "Пауза очереди");
         global->setIcon(icon(paused ? "Play" : "Pause"));
         limit->setCurrentIndex(queue["limit"].toInt(2) - 1);
-        summary->setText(QString("Очередь передач   %1 из %2 активно")
-                             .arg(queue["running"].toArray().size())
-                             .arg(order.size()));
-        if (list->isHidden())
+        int running = 0, attention = conflicts, held = 0;
+        for (const auto &entry : std::as_const(jobs)) {
+            auto phase = str(entry, "phase");
+            if (phase == "failed" || phase == "interrupted" ||
+                (phase == "paused" && entry["restored"].toBool()))
+                ++attention;
+            else if (phase == "copying" || phase == "committing" || phase == "planning")
+                ++running;
+            else if (phase == "paused" || (paused && phase == "queued"))
+                ++held;
+        }
+        summary->setText(jobs.isEmpty() ? "Очередь пуста" :
+                         QString("Заданий %1 · Активно %2").arg(jobs.size()).arg(running));
+        if (indicator)
+            indicator(running, attention, held);
+        if (!isVisible())
             return;
         auto y = list->verticalScrollBar()->value();
         QSignalBlocker blocker(list);
@@ -225,18 +239,16 @@ class TransferBar : public QWidget {
 
   public:
     std::function<void(QString)> refresh;
-    explicit TransferBar(FileBridge *bridge) : service(bridge) {
+    std::function<void(int, int, int)> indicator;
+    void showEvent(QShowEvent *event) override {
+        QWidget::showEvent(event);
+        redraw();
+    }
+    explicit TransferPage(FileBridge *bridge) : service(bridge) {
         auto box = new QVBoxLayout(this);
         box->setContentsMargins(10, 3, 10, 3);
         box->setSpacing(0);
         auto tools = row(box);
-        summary = button(
-            "ListOrdered", "Показать очередь",
-            [this] {
-                list->setVisible(list->isHidden());
-                dirty = true;
-            },
-            "Очередь передач");
         tools->addWidget(summary);
         tools->addStretch();
         tools->addWidget(label("Одновременно", "muted"));
@@ -264,9 +276,8 @@ class TransferBar : public QWidget {
         list->setColumnWidth(3, 184);
         list->setColumnWidth(4, 150);
         list->setDragDropMode(QAbstractItemView::InternalMove);
-        list->setFixedHeight(156);
-        box->addWidget(list);
-        list->hide();
+        list->header()->setMinimumSectionSize(100);
+        box->addWidget(list, 1);
         list->reorder = [this](QString job, QString from, QString to) {
             if (job.isEmpty())
                 service->call("configureQueue", {"move", from, to});
@@ -284,13 +295,15 @@ class TransferBar : public QWidget {
                 [this](QTreeWidgetItem *n) { expanded.remove(n->data(0, Qt::UserRole).toString()); });
         service->update = [this, resume](QString event, Obj data) {
             dirty = true;
+            if (event == "conflicts") {
+                conflicts = data["count"].toInt();
+                return;
+            }
             if (event == "queue-state") {
                 queue = data;
                 return;
             }
             auto key = str(data, "job"), phase = str(data, "phase");
-            if (!jobs.contains(key))
-                list->show();
             auto &entry = jobs[key];
             for (auto it = data.begin(); it != data.end(); ++it)
                 entry[it.key()] = it.value();
@@ -301,7 +314,8 @@ class TransferBar : public QWidget {
             if (phase == "complete" || phase == "cancelled" || phase == "failed") {
                 if (refresh)
                     refresh(str(entry, "projectId"));
-                QTimer::singleShot(phase == "failed" ? 12000 : 5000, this, [this, key] { clear(key); });
+                if (phase != "failed")
+                    QTimer::singleShot(5000, this, [this, key] { clear(key); });
             }
             bool restored = false;
             for (auto item : jobs)
@@ -317,7 +331,7 @@ class TransferBar : public QWidget {
                 refreshEstimates();
         });
         timer.start(220);
-        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        dirty = true;
     }
 };
 } // namespace ui

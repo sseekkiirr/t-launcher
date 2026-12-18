@@ -11,6 +11,9 @@ class Workspace : public QWidget {
     QStackedWidget *pages = new QStackedWidget;
     QHash<QString, Explorer *> explorers;
     QHash<QString, bool> exploring;
+    TransferPage *transfers = nullptr;
+    QPushButton *queueButton = nullptr;
+    QSet<QString> queueViews;
     QPushButton *filesButton = nullptr, *commandsButton = nullptr;
     QLabel *brandIcon = nullptr;
     QPushButton *sideSwitch = nullptr;
@@ -162,7 +165,16 @@ class Workspace : public QWidget {
         refresh();
     }
 
+    void showQueue() {
+        queueViews.insert(active);
+        filesButton->setChecked(false);
+        commandsButton->setChecked(false);
+        queueButton->setChecked(true);
+        pages->setCurrentWidget(transfers);
+    }
     void showFiles(bool on) {
+        queueViews.remove(active);
+        queueButton->setChecked(false);
         auto p = current();
         exploring[active] = on;
         filesButton->setChecked(on);
@@ -338,6 +350,7 @@ class Workspace : public QWidget {
         if (mode.isEmpty() && sessions->isVisible())
             t->setProperty("normalHeight", sessions->height());
         if (p["rememberLayout"].toBool()) {
+            p["qtQueue"] = queueViews.contains(active);
             p["qtExploring"] = exploring.value(active);
             if (auto e = explorers.value(active))
                 p["qtExplorer"] = e->view();
@@ -754,8 +767,13 @@ class Workspace : public QWidget {
         search->setText(view.query);
         loading = false;
         service->sync(projects);
-        showFiles(
-            exploring.value(active, p["rememberLayout"].toBool() && p["qtExploring"].toBool()));
+        if (queueViews.contains(active) || (!exploring.contains(active) &&
+                p["rememberLayout"].toBool() && p["qtQueue"].toBool())) {
+            if (!exploring.contains(active))
+                exploring[active] = p["qtExploring"].toBool();
+            showQueue();
+        } else
+            showFiles(exploring.value(active, p["rememberLayout"].toBool() && p["qtExploring"].toBool()));
         refresh();
         layoutMode(t->property("terminalMode").toString(), true);
         launch(t, t->currentIndex());
@@ -1125,12 +1143,14 @@ class Workspace : public QWidget {
                 if (reset || !rememberView->isChecked()) {
                     item.remove("qtExplorer");
                     item.remove("qtExploring");
+                    item.remove("qtQueue");
                     for (auto k : {"qtMode", "qtGroup", "qtHeight"})
                         item.remove(k);
                 }
                 if (reset) {
                     commandViews.remove(uid);
                     exploring.remove(uid);
+                    queueViews.remove(uid);
                     if (auto e = explorers.take(uid)) {
                         pages->removeWidget(e);
                         e->deleteLater();
@@ -1671,12 +1691,11 @@ class Workspace : public QWidget {
         base->setSpacing(0);
         base->addWidget(outer, 1);
         service = new FileBridge(this, dir);
-        auto transfers = new TransferBar(service);
+        transfers = new TransferPage(service);
         transfers->refresh = [this](QString projectId) {
             if (auto e = explorers.value(projectId))
                 e->refresh();
         };
-        base->addWidget(transfers);
         for (auto split : {outer, horizontal, vertical}) {
             split->setHandleWidth(2);
             split->setChildrenCollapsible(false);
@@ -1761,7 +1780,30 @@ class Workspace : public QWidget {
         switcher->setContentsMargins(18, 0, 18, 0);
         commandsButton = button("Shell", "Команды", [this] { showFiles(false); }, "Команды");
         filesButton = button("Folder", "Проводник", [this] { showFiles(true); }, "Проводник");
-        for (auto b : {commandsButton, filesButton}) {
+        queueButton = button("ListOrdered", "Очередь передач", [this] { showQueue(); }, "Очередь передач");
+        transfers->indicator = [this](int running, int attention, int paused) {
+            QString text = "Очередь передач";
+            QStringList details;
+            if (running) {
+                text += QString("  ⇅ %1").arg(running);
+                details << QString("Активных передач — %1").arg(running);
+            }
+            if (paused) {
+                text += QString("  Ⅱ %1").arg(paused);
+                details << QString("На паузе — %1").arg(paused);
+            }
+            if (attention) {
+                text += QString("  ⚠ %1").arg(attention);
+                details << QString("Требуют внимания — %1").arg(attention);
+            }
+            if (text == queueButton->text())
+                return;
+            queueButton->setText(text);
+            queueButton->setIcon(icon("ListOrdered", attention ? "#ffab77" : running ? "#62dbc8" : "#b5bdcc"));
+            queueButton->setToolTip(details.isEmpty() ? "Очередь передач" : details.join("\n"));
+            queueButton->setAccessibleName(queueButton->toolTip());
+        };
+        for (auto b : {commandsButton, filesButton, queueButton}) {
             b->setCheckable(true);
             switcher->addWidget(b);
         }
@@ -1815,6 +1857,7 @@ class Workspace : public QWidget {
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         scroll->viewport()->installEventFilter(this);
         pages->addWidget(area);
+        pages->addWidget(transfers);
         vertical->addWidget(workspace);
         vertical->addWidget(sessions);
         vertical->setStretchFactor(0, 1);

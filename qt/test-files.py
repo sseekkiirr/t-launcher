@@ -90,6 +90,10 @@ class Test:
             assert conflicts == 1, 'Expected exactly one apply-to-all decision'
             listing = await call('files', 'p', 'list', '/test folder')
             assert len(listing['items']) == 3
+            by_name = {item['name']: item for item in listing['items']}
+            assert by_name['empty']['dir']
+            assert by_name['one']['size'] == 1100001
+            assert by_name['one']['modified'] > 0
             target = root/'downloads'
             target.mkdir()
             await call('transfer', 'p', False, '/test folder', str(target), folder.name, True, True)

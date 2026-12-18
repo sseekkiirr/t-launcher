@@ -37,10 +37,15 @@ inline QString checked(QString n) {
 #endif
   return n;
 }
+struct ListingEntry {
+  bool dir;
+  qint64 size, modified;
+};
 struct Info {
   QString kind, stamp;
   qint64 size = 0;
   int mode = 0;
+  qint64 modified = -1;
   bool dir() const { return kind == "папка"; }
   bool file() const { return kind == "файл"; }
   operator bool() const { return !kind.isEmpty(); }
@@ -104,7 +109,9 @@ struct Packet {
         string();
       }
     }
-    return describe(size, time, mode);
+    auto info = describe(size, time, mode);
+    info.modified = time.toInteger(-1);
+    return info;
   }
 };
 class Sftp {
@@ -209,9 +216,9 @@ public:
     require(t.startsWith('/'));
     return t;
   }
-  QMap<QString, bool> list(QString p) {
+  QMap<QString, ListingEntry> list(QString p) {
     auto h = field(request(11, path(p), 102).string());
-    QMap<QString, bool> names;
+    QMap<QString, ListingEntry> names;
     while (true) {
       auto r = request(12, h, 104, 1);
       if (r.bytes.isEmpty())
@@ -223,7 +230,7 @@ public:
         r.string();
         auto a = r.attrs();
         if (n != "." && n != "..")
-          names.insert(checked(n), a.dir());
+          names.insert(checked(n), {a.dir(), a.size, a.modified * 1000});
       }
     }
     request(4, h);
@@ -329,17 +336,18 @@ public:
     require(!r.isEmpty(), "Не найден путь " + p);
     return r;
   }
-  QMap<QString, bool> list(QString p) {
+  QMap<QString, ListingEntry> list(QString p) {
     check();
     if (remote)
       return remote->list(p);
     QDir d(p);
     require(d.exists() && d.isReadable(), "Не удалось открыть " + p);
-    QMap<QString, bool> out;
+    QMap<QString, ListingEntry> out;
     for (auto &f : d.entryInfoList(QDir::AllEntries | QDir::Hidden |
                                        QDir::System | QDir::NoDotAndDotDot,
                                    QDir::NoSort))
-      out.insert(checked(f.fileName()), f.isDir() && !f.isSymLink());
+      out.insert(checked(f.fileName()), {f.isDir() && !f.isSymLink(), f.size(),
+                                        f.lastModified().toMSecsSinceEpoch()});
     return out;
   }
   void remove(QString p) {

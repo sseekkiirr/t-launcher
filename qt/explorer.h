@@ -2,6 +2,27 @@
 #include "file-bridge.h"
 
 namespace ui {
+class FileRow : public QListWidgetItem {
+  public:
+    using QListWidgetItem::QListWidgetItem;
+    bool operator<(const QListWidgetItem &other) const override {
+        auto a = data(Qt::UserRole).toJsonObject(), b = other.data(Qt::UserRole).toJsonObject();
+        if (a["dir"] != b["dir"])
+            return a["dir"].toBool();
+        const int column = listWidget()->property("sortColumn").toInt();
+        int cmp = 0;
+        if (column == 1 && !a["dir"].toBool())
+            cmp = QFileInfo(text()).suffix().compare(QFileInfo(other.text()).suffix(), Qt::CaseInsensitive);
+        if (column == 2 || column == 3) {
+            QString key = column == 2 ? "size" : "modified";
+            auto x = a[key].toInteger(), y = b[key].toInteger();
+            cmp = (x > y) - (x < y);
+        }
+        if (!cmp)
+            cmp = QString::localeAwareCompare(text(), other.text());
+        return listWidget()->property("descending").toBool() ? cmp > 0 : cmp < 0;
+    }
+};
 class FileList : public QListWidget {
     static constexpr auto mime = "application/x-t-launcher-files";
     bool accepts(QDropEvent *e) const {
@@ -83,6 +104,21 @@ class Explorer : public QWidget {
         QLineEdit *filter = new QLineEdit;
         QComboBox *kind = new QComboBox;
         QCheckBox *hidden = new QCheckBox("Скрытые");
+        QStringList labels{"Имя", "Тип", "Размер", "Изменён"};
+        QList<QPushButton *> sortButtons;
+        int column = 0;
+        bool descending = false;
+        void sort() {
+            list->setProperty("sortColumn", column);
+            list->setProperty("descending", descending);
+            list->sortItems();
+            for (int i = 0; i < sortButtons.size(); ++i) {
+                auto b = sortButtons[i];
+                b->setChecked(i == column);
+                b->setText(labels[i] + (i == column ? (descending ? " ↓" : " ↑") : ""));
+                b->setToolTip(i == column ? "Изменить направление сортировки" : "Сортировать по полю «" + labels[i] + "»");
+            }
+        }
         void applyFilter() {
             const QString query = filter->text().trimmed();
             for (int i = 0; i < list->count(); ++i) {
@@ -193,6 +229,23 @@ class Explorer : public QWidget {
         connect(p.filter, &QLineEdit::textChanged, this, filter);
         connect(p.kind, &QComboBox::currentIndexChanged, this, filter);
         connect(p.hidden, &QCheckBox::toggled, this, filter);
+        auto sorting = row(layout);
+        sorting->setSpacing(2);
+        p.column = qBound(0, saved["sortColumn"].toInt(), int(p.labels.size()) - 1);
+        p.descending = saved["descending"].toBool();
+        for (int col = 0; col < p.labels.size(); ++col) {
+            auto b = button("", p.labels[col], [this, i, col] {
+                auto &pane = panes[i];
+                pane.descending = pane.column == col && !pane.descending;
+                pane.column = col;
+                pane.sort();
+            }, p.labels[col]);
+            b->setObjectName("fileSort");
+            b->setCheckable(true);
+            sorting->addWidget(b);
+            p.sortButtons.append(b);
+        }
+        p.sort();
         p.open = button(
             "Plug", "Открыть файлы по SSH", [this, i] { load(i); },
             "Открыть файлы по SSH · " + str(project, "host"));
@@ -261,7 +314,8 @@ class Explorer : public QWidget {
     Obj view() const {
         Arr panels;
         for (auto &p : panes)
-            panels.append(Obj{{"local", p.list->local}, {"folder", p.folder()}, {"showHidden", p.hidden->isChecked()}});
+            panels.append(Obj{{"local", p.list->local}, {"folder", p.folder()}, {"showHidden", p.hidden->isChecked()},
+                              {"sortColumn", p.column}, {"descending", p.descending}});
         return {{"two", two->isChecked()},
                 {"panels", panels},
                 {"split", QString::fromLatin1(split->saveState().toBase64())}};
@@ -312,23 +366,21 @@ class Explorer : public QWidget {
                           p.address->setCursorPosition(p.address->text().size());
                           p.parent = str(result, "parent");
                           p.up->setEnabled(!p.parent.isEmpty() && p.parent != p.list->directory);
-                          QList<Obj> sorted;
-                          for (auto v : result["items"].toArray())
-                              sorted.append(v.toObject());
-                          std::sort(sorted.begin(), sorted.end(), [](const Obj &a, const Obj &b) {
-                              bool dir = a["dir"].toBool();
-                              return dir != b["dir"].toBool()
-                                         ? dir
-                                         : QString::localeAwareCompare(str(a, "name"), str(b, "name")) <
-                                               0;
-                          });
                           auto folder = icon("Folder", "#88c7ff"), file = icon("File");
-                          for (auto f : sorted) {
-                              auto n = new QListWidgetItem(f["dir"].toBool() ? folder : file,
+                          for (auto value : result["items"].toArray()) {
+                              auto f = value.toObject();
+                              auto n = new FileRow(f["dir"].toBool() ? folder : file,
                                                            str(f, "name"), p.list);
                               n->setData(Qt::UserRole, f);
-                              n->setToolTip(str(f, "path").toHtmlEscaped());
+                              QString tip = str(f, "path");
+                              if (!f["dir"].toBool())
+                                  tip += "\n" + QLocale().formattedDataSize(f["size"].toInteger());
+                              if (f["modified"].toInteger() >= 0)
+                                  tip += "\n" + QDateTime::fromMSecsSinceEpoch(f["modified"].toInteger())
+                                                      .toString("dd.MM.yyyy HH:mm");
+                              n->setToolTip(tip.toHtmlEscaped());
                           }
+                          p.sort();
                           p.applyFilter();
                       });
     }

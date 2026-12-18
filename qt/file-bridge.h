@@ -16,6 +16,8 @@ class FileBridge : public QObject {
         auto data = msg["data"].toObject();
         if (event == "conflict") {
             questions.append(data);
+            if (update)
+                update("conflicts", {{"count", int(questions.size()) + int(asking)}});
             prompt();
         } else if (event == "error") {
             error(str(data, "title") + " · " + str(data, "detail"));
@@ -55,6 +57,8 @@ class FileBridge : public QObject {
             call("answer", {data["key"], Obj{{"response", choice}, {"checkboxChecked", apply}}});
             box->deleteLater();
             asking = false;
+            if (update)
+                update("conflicts", {{"count", int(questions.size())}});
             prompt();
         });
         box->open();
