@@ -2,28 +2,81 @@
 #include "file-bridge.h"
 
 namespace ui {
-class FileRow : public QListWidgetItem {
+class FileRow : public QTreeWidgetItem {
+    static QString date(qint64 millis) {
+        return millis == -1 ? QString("—") :
+            QDateTime::fromMSecsSinceEpoch(millis).toString("dd.MM.yyyy HH:mm");
+    }
   public:
-    using QListWidgetItem::QListWidgetItem;
-    bool operator<(const QListWidgetItem &other) const override {
-        auto a = data(Qt::UserRole).toJsonObject(), b = other.data(Qt::UserRole).toJsonObject();
-        if (a["dir"] != b["dir"])
-            return a["dir"].toBool();
-        const int column = listWidget()->property("sortColumn").toInt();
-        int cmp = 0;
-        if (column == 1 && !a["dir"].toBool())
-            cmp = QFileInfo(text()).suffix().compare(QFileInfo(other.text()).suffix(), Qt::CaseInsensitive);
-        if (column == 2 || column == 3) {
-            QString key = column == 2 ? "size" : "modified";
-            auto x = a[key].toInteger(), y = b[key].toInteger();
-            cmp = (x > y) - (x < y);
+    FileRow(QTreeWidget *tree, const Obj &f, QIcon symbol = {}) {
+        const auto name = str(f, "name");
+        const auto suffix = QFileInfo(name).suffix().toUpper();
+        const bool dir = f["dir"].toBool();
+        setData(0, Qt::UserRole, f);
+        setIcon(0, symbol);
+        setText(0, name);
+        setText(1, dir ? "Папка" : f["link"].toBool() ? "Ссылка" :
+                   suffix.isEmpty() ? QString("Файл") : suffix);
+        const auto bytes = f["size"].toInteger(-1);
+        setText(2, dir || bytes < 0 ? QString("—") : bytes < 1024 ? QString::number(bytes) + " Б" :
+                   QLocale(QLocale::Russian).formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat));
+        setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+        setText(3, date(f["modified"].toInteger(-1)));
+        setText(4, date(f["created"].toInteger(-1)));
+        setToolTip(0, str(f, "path").toHtmlEscaped());
+        for (int i = 1; i < 5; ++i) {
+            setForeground(i, QColor("#aeb7ca"));
+            setToolTip(i, text(i).toHtmlEscaped());
         }
-        if (!cmp)
-            cmp = QString::localeAwareCompare(text(), other.text());
-        return listWidget()->property("descending").toBool() ? cmp > 0 : cmp < 0;
+        if (dir)
+            setToolTip(2, "Размер содержимого папки не вычисляется");
+        if (text(4) == "—")
+            setToolTip(4, "Дата создания недоступна");
+        tree->addTopLevelItem(this);
+    }
+    bool operator<(const QTreeWidgetItem &other) const override {
+        auto a = data(0, Qt::UserRole).toJsonObject(), b = other.data(0, Qt::UserRole).toJsonObject();
+        bool desc = treeWidget()->header()->sortIndicatorOrder() == Qt::DescendingOrder;
+        if (a["dir"].toBool() != b["dir"].toBool())
+            return a["dir"].toBool() != desc;
+        const int column = treeWidget()->sortColumn();
+        if (column == 1 && text(1) != other.text(1))
+            return QString::localeAwareCompare(text(1), other.text(1)) < 0;
+        if (column >= 2) {
+            QString key = column == 2 ? "size" : column == 3 ? "modified" : "created";
+            auto x = a[key].toInteger(-1), y = b[key].toInteger(-1);
+            if ((x == -1) != (y == -1))
+                return (x == -1) == desc;
+            if (x != y)
+                return x < y;
+        }
+        return QString::localeAwareCompare(text(0), other.text(0)) < 0;
     }
 };
-class FileList : public QListWidget {
+class FileDetailsDelegate : public QStyledItemDelegate {
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (index.column() >= 3 && option->rect.width() < 124)
+            option->text = option->text.section(' ', 0, 0);
+    }
+  public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+};
+
+class FileList : public QTreeWidget {
+    bool compact = false;
+    void resizeEvent(QResizeEvent *event) override {
+        QTreeWidget::resizeEvent(event);
+        if (compact != (viewport()->width() < 596)) {
+            compact = !compact;
+            setColumnWidth(1, compact ? 64 : 78);
+            setColumnWidth(2, compact ? 84 : 96);
+            setColumnWidth(3, compact ? 96 : 140);
+            setColumnWidth(4, compact ? 96 : 140);
+        }
+        setColumnWidth(0, qMax(116, viewport()->width() - columnWidth(1) - columnWidth(2)
+                                      - columnWidth(3) - columnWidth(4)));
+    }
     static constexpr auto mime = "application/x-t-launcher-files";
     bool accepts(QDropEvent *e) const {
         auto src = dynamic_cast<FileList *>(e->source());
@@ -48,7 +101,7 @@ class FileList : public QListWidget {
         Arr files;
         for (auto item : selectedItems())
             if (!item->isHidden())
-                files.append(item->data(Qt::UserRole).toJsonObject());
+                files.append(item->data(0, Qt::UserRole).toJsonObject());
         if (files.isEmpty())
             return;
         QDrag drag(this);
@@ -66,7 +119,7 @@ class FileList : public QListWidget {
         QString dest = directory;
         auto target = itemAt(e->position().toPoint());
         if (target) {
-            auto item = target->data(Qt::UserRole).toJsonObject();
+            auto item = target->data(0, Qt::UserRole).toJsonObject();
             if (item["dir"].toBool())
                 dest = str(item, "path");
         }
@@ -80,12 +133,25 @@ class FileList : public QListWidget {
     bool local = true;
     std::function<void(bool, Arr, QString)> copy;
     FileList() {
+        setItemDelegate(new FileDetailsDelegate(this));
         setSelectionMode(ExtendedSelection);
         setDragDropMode(DragDrop);
         setDefaultDropAction(Qt::CopyAction);
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setRootIsDecorated(false);
+        setItemsExpandable(false);
+        setUniformRowHeights(true);
+        setHorizontalScrollMode(ScrollPerPixel);
+        setHeaderLabels({"Имя", "Тип", "Размер", "Изменён", "Создан"});
+        header()->setStretchLastSection(false);
+        header()->setSectionsMovable(false);
+        header()->setSectionsClickable(true);
+        header()->setSortIndicatorShown(true);
+        header()->setMinimumSectionSize(64);
+        setColumnWidth(1, 78);
+        setColumnWidth(2, 96);
+        setColumnWidth(3, 140);
+        setColumnWidth(4, 140);
         setTextElideMode(Qt::ElideMiddle);
-        setUniformItemSizes(true);
         setContextMenuPolicy(Qt::CustomContextMenu);
     }
 };
@@ -104,27 +170,12 @@ class Explorer : public QWidget {
         QLineEdit *filter = new QLineEdit;
         QComboBox *kind = new QComboBox;
         QCheckBox *hidden = new QCheckBox("Скрытые");
-        QStringList labels{"Имя", "Тип", "Размер", "Изменён"};
-        QList<QPushButton *> sortButtons;
-        int column = 0;
-        bool descending = false;
-        void sort() {
-            list->setProperty("sortColumn", column);
-            list->setProperty("descending", descending);
-            list->sortItems();
-            for (int i = 0; i < sortButtons.size(); ++i) {
-                auto b = sortButtons[i];
-                b->setChecked(i == column);
-                b->setText(labels[i] + (i == column ? (descending ? " ↓" : " ↑") : ""));
-                b->setToolTip(i == column ? "Изменить направление сортировки" : "Сортировать по полю «" + labels[i] + "»");
-            }
-        }
         void applyFilter() {
             const QString query = filter->text().trimmed();
-            for (int i = 0; i < list->count(); ++i) {
-                auto item = list->item(i);
-                const auto name = item->text();
-                const bool dir = item->data(Qt::UserRole).toJsonObject()["dir"].toBool();
+            for (int i = 0; i < list->topLevelItemCount(); ++i) {
+                auto item = list->topLevelItem(i);
+                const auto name = item->text(0);
+                const bool dir = item->data(0, Qt::UserRole).toJsonObject()["dir"].toBool();
                 bool show = (hidden->isChecked() || !name.startsWith('.')) &&
                             (kind->currentIndex() == 0 || kind->currentIndex() == (dir ? 2 : 1)) &&
                             name.contains(query, Qt::CaseInsensitive);
@@ -229,23 +280,9 @@ class Explorer : public QWidget {
         connect(p.filter, &QLineEdit::textChanged, this, filter);
         connect(p.kind, &QComboBox::currentIndexChanged, this, filter);
         connect(p.hidden, &QCheckBox::toggled, this, filter);
-        auto sorting = row(layout);
-        sorting->setSpacing(2);
-        p.column = qBound(0, saved["sortColumn"].toInt(), int(p.labels.size()) - 1);
-        p.descending = saved["descending"].toBool();
-        for (int col = 0; col < p.labels.size(); ++col) {
-            auto b = button("", p.labels[col], [this, i, col] {
-                auto &pane = panes[i];
-                pane.descending = pane.column == col && !pane.descending;
-                pane.column = col;
-                pane.sort();
-            }, p.labels[col]);
-            b->setObjectName("fileSort");
-            b->setCheckable(true);
-            sorting->addWidget(b);
-            p.sortButtons.append(b);
-        }
-        p.sort();
+        p.list->header()->setSortIndicator(qBound(0, saved["sortColumn"].toInt(), 4),
+            saved["descending"].toBool() ? Qt::DescendingOrder : Qt::AscendingOrder);
+        p.list->setSortingEnabled(true);
         p.open = button(
             "Plug", "Открыть файлы по SSH", [this, i] { load(i); },
             "Открыть файлы по SSH · " + str(project, "host"));
@@ -261,14 +298,14 @@ class Explorer : public QWidget {
                                            panes[i].list->local, f["dir"]});
             }
         };
-        connect(p.list, &QListWidget::itemDoubleClicked, this, [this, i](QListWidgetItem *item) {
-            auto f = item->data(Qt::UserRole).toJsonObject();
+        connect(p.list, &QTreeWidget::itemDoubleClicked, this, [this, i](QTreeWidgetItem *item) {
+            auto f = item->data(0, Qt::UserRole).toJsonObject();
             if (f["dir"].toBool())
                 load(i, str(f, "path"));
         });
         connect(p.list, &QWidget::customContextMenuRequested, this, [this, i](QPoint pos) {
             if (auto item = panes[i].list->itemAt(pos))
-                context(i, item->data(Qt::UserRole).toJsonObject());
+                context(i, item->data(0, Qt::UserRole).toJsonObject());
         });
         bool remoteProject = !str(project, "host").isEmpty();
         bool local = !remoteProject || saved["local"].toBool(i == 1);
@@ -315,7 +352,8 @@ class Explorer : public QWidget {
         Arr panels;
         for (auto &p : panes)
             panels.append(Obj{{"local", p.list->local}, {"folder", p.folder()}, {"showHidden", p.hidden->isChecked()},
-                              {"sortColumn", p.column}, {"descending", p.descending}});
+                              {"sortColumn", p.list->sortColumn()},
+                              {"descending", p.list->header()->sortIndicatorOrder() == Qt::DescendingOrder}});
         return {{"two", two->isChecked()},
                 {"panels", panels},
                 {"split", QString::fromLatin1(split->saveState().toBase64())}};
@@ -369,18 +407,8 @@ class Explorer : public QWidget {
                           auto folder = icon("Folder", "#88c7ff"), file = icon("File");
                           for (auto value : result["items"].toArray()) {
                               auto f = value.toObject();
-                              auto n = new FileRow(f["dir"].toBool() ? folder : file,
-                                                           str(f, "name"), p.list);
-                              n->setData(Qt::UserRole, f);
-                              QString tip = str(f, "path");
-                              if (!f["dir"].toBool())
-                                  tip += "\n" + QLocale().formattedDataSize(f["size"].toInteger());
-                              if (f["modified"].toInteger() >= 0)
-                                  tip += "\n" + QDateTime::fromMSecsSinceEpoch(f["modified"].toInteger())
-                                                      .toString("dd.MM.yyyy HH:mm");
-                              n->setToolTip(tip.toHtmlEscaped());
+                              new FileRow(p.list, f, f["dir"].toBool() ? folder : file);
                           }
-                          p.sort();
                           p.applyFilter();
                       });
     }

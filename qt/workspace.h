@@ -2142,7 +2142,7 @@ class Workspace : public QWidget {
             }
             return false;
         };
-        auto lists = browser->findChildren<QListWidget *>();
+        auto lists = browser->findChildren<QTreeWidget *>();
         if (lists.size() != 2)
             return 15;
         FileList *left = nullptr, *right = nullptr;
@@ -2154,12 +2154,12 @@ class Workspace : public QWidget {
                     if (pane->directory.endsWith("/right"))
                         right = pane;
                 }
-                return left && right && left->count() == 1;
+                return left && right && left->topLevelItemCount() == 1;
             }))
             return 16;
-        right->copy(true, {left->item(0)->data(Qt::UserRole).toJsonObject()}, right->directory);
+        right->copy(true, {left->topLevelItem(0)->data(0, Qt::UserRole).toJsonObject()}, right->directory);
         if (!until([&] {
-                return right->count() == 1 && QFile::exists(root + "/right/nested/sample.txt");
+                return right->topLevelItemCount() == 1 && QFile::exists(root + "/right/nested/sample.txt");
             }))
             return 17;
         if (!shot.isEmpty())

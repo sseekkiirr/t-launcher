@@ -479,6 +479,8 @@ public:
                              {"dir", it->dir},
                              {"size", it->dir ? 0 : it->size},
                              {"modified", it->modified},
+                             {"created", it->created},
+                             {"link", it->link},
                              {"path", join(dir, it.key())}});
             result = {{"path", dir},
                       {"parent", QDir::cleanPath(join(dir, ".."))},

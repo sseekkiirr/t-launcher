@@ -4,6 +4,10 @@ inline int ui::Workspace::checkTransferView() {
     auto project = current();
     project["folder"] = QFileInfo(file).absolutePath();
     project["rememberLayout"] = true;
+    QFile fixture(QDir(str(project, "folder")).filePath("sample.txt"));
+    if (!fixture.open(QIODevice::NewOnly | QIODevice::WriteOnly) || fixture.write("hello") != 5)
+        return 138;
+    fixture.close();
     put(projects, project);
     showFiles(true);
     auto browser = explorers[active];
@@ -30,39 +34,54 @@ inline int ui::Workspace::checkTransferView() {
         return false;
     };
     auto panel = split->widget(0);
-    auto files = panel->findChild<QListWidget *>();
+    auto files = panel->findChild<QTreeWidget *>();
     auto hidden = panel->findChild<QCheckBox *>();
     auto kind = panel->findChild<QComboBox *>();
     auto filter = panel->findChild<QLineEdit *>("nameFilter");
     if (!files || !hidden || !kind || !filter ||
         !wait([&] { return !static_cast<FileList *>(files)->directory.isEmpty(); }))
         return 115;
-    auto sort = panel->findChildren<QPushButton *>("fileSort");
-    auto rightSort = split->widget(1)->findChildren<QPushButton *>("fileSort");
-    if (sort.size() != 4 || rightSort.size() != 4)
+    auto sort = files->header();
+    auto rightSort = split->widget(1)->findChild<QTreeWidget *>()->header();
+    if (sort->count() != 5 || rightSort->count() != 5)
         return 128;
+    auto rows = files->findItems("sample.txt", Qt::MatchExactly);
+    QFileInfo info(fixture);
+    if (rows.size() != 1 || rows.first()->text(1) != "TXT" || !rows.first()->text(2).startsWith("5") ||
+        rows.first()->text(3) != info.lastModified().toString("dd.MM.yyyy HH:mm") ||
+        (info.birthTime().isValid() && rows.first()->text(4) != info.birthTime().toString("dd.MM.yyyy HH:mm")))
+        return 139;
+    if (auto capture = qEnvironmentVariable("TL_SHOT"); !capture.isEmpty()) {
+        auto toggle = browser->findChild<QPushButton *>("dualPane");
+        QApplication::processEvents();
+        browser->grab().save(capture + ".both.png");
+        toggle->click();
+        QApplication::processEvents();
+        browser->grab().save(capture + ".single.png");
+        toggle->click();
+    }
     files->clear();
     auto add = [&](QString name, int size, int time) {
-        auto item = new FileRow(name, files);
-        item->setData(Qt::UserRole, Obj{{"name", name}, {"dir", false}, {"size", size}, {"modified", time}});
-        return item;
+        return new FileRow(files, Obj{{"name", name}, {"dir", false}, {"size", size},
+                                      {"modified", time}, {"created", 30 - time}});
     };
     auto a = add("A.txt", 5, 10);
     auto b = add("B.log", 2, 20);
-    auto folder = new FileRow("Demo", files);
-    folder->setData(Qt::UserRole, Obj{{"dir", true}});
+    auto folder = new FileRow(files, Obj{{"name", "Demo"}, {"dir", true}});
+    if (folder->text(1) != "Папка" || folder->text(4) != "—")
+        return 140;
     a->setSelected(true);
-    for (int col : {1, 0, 3, 2}) {
-        sort[col]->click();
-        auto first = col == 1 || col == 2 ? b : a;
-        if (files->item(0) != folder || files->item(1) != first)
+    for (int col : {1, 0, 3, 2, 4}) {
+        sort->setSortIndicator(col, Qt::AscendingOrder);
+        auto first = col == 1 || col == 2 || col == 4 ? b : a;
+        if (files->topLevelItem(0) != folder || files->topLevelItem(1) != first)
             return 129;
-        sort[col]->click();
-        if (files->item(0) != folder || files->item(2) != first ||
-            !a->isSelected() || !rightSort.first()->isChecked())
+        sort->setSortIndicator(col, Qt::DescendingOrder);
+        if (files->topLevelItem(0) != folder || files->topLevelItem(2) != first ||
+            !a->isSelected() || rightSort->sortIndicatorSection() != 0)
             return 130;
     }
-    auto dot = new FileRow(".demo.txt", files);
+    auto dot = add(".demo.txt", 0, 10);
     dot->setSelected(true);
     filter->setText("DEMO");
     if (!dot->isHidden() || dot->isSelected() || folder->isHidden())
@@ -148,7 +167,7 @@ inline int ui::Workspace::checkTransferView() {
         !saved->view()["panels"].toArray().first()["showHidden"].toBool())
         return 111;
     auto settings = saved->view()["panels"].toArray().first().toObject();
-    if (settings["sortColumn"] != 2 || !settings["descending"].toBool())
+    if (settings["sortColumn"] != 4 || !settings["descending"].toBool())
         return 136;
     saved->findChild<QPushButton *>("dualPane")->click();
     restored.remember();

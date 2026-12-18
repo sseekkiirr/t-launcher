@@ -39,7 +39,8 @@ inline QString checked(QString n) {
 }
 struct ListingEntry {
   bool dir;
-  qint64 size, modified;
+  qint64 size, modified, created = -1;
+  bool link = false;
 };
 struct Info {
   QString kind, stamp;
@@ -230,7 +231,7 @@ public:
         r.string();
         auto a = r.attrs();
         if (n != "." && n != "..")
-          names.insert(checked(n), {a.dir(), a.size, a.modified * 1000});
+          names.insert(checked(n), {a.dir(), a.size, a.modified < 0 ? -1 : a.modified * 1000, -1, a.kind == "ссылка"});
       }
     }
     request(4, h);
@@ -345,9 +346,13 @@ public:
     QMap<QString, ListingEntry> out;
     for (auto &f : d.entryInfoList(QDir::AllEntries | QDir::Hidden |
                                        QDir::System | QDir::NoDotAndDotDot,
-                                   QDir::NoSort))
+                                   QDir::NoSort)) {
+      const auto birth = f.birthTime();
       out.insert(checked(f.fileName()), {f.isDir() && !f.isSymLink(), f.size(),
-                                        f.lastModified().toMSecsSinceEpoch()});
+                                        f.lastModified().toMSecsSinceEpoch(),
+                                        birth.isValid() ? birth.toMSecsSinceEpoch() : -1,
+                                        f.isSymLink()});
+    }
     return out;
   }
   void remove(QString p) {

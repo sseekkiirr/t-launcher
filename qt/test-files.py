@@ -94,6 +94,7 @@ class Test:
             assert by_name['empty']['dir']
             assert by_name['one']['size'] == 1100001
             assert by_name['one']['modified'] > 0
+            assert by_name['one']['created'] == -1
             target = root/'downloads'
             target.mkdir()
             await call('transfer', 'p', False, '/test folder', str(target), folder.name, True, True)
