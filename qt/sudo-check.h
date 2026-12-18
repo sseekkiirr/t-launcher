@@ -13,7 +13,7 @@ inline int checkSudo() {
     Terminal term({"/bin/cat"});
     term.resize(900, 500);
     term.show();
-    for (int scenario : {0, 1, 2, 3}) {
+    for (int scenario : {0, 1, 2, 3, 4, 5}) {
         const bool wrong = scenario == 0;
         const bool nested = scenario >= 2;
         QByteArray value = wrong ? password + "-wrong" : password;
@@ -32,15 +32,19 @@ inline int checkSudo() {
         });
         term.message("\033[2J\033[H");
         runSudo(&term, &term, project,
+                scenario == 4 ? "test \"$(id -un)\" = tltest && sudo -k /usr/bin/id -un" :
+                scenario == 5 ? "printf '[sudo] password: ' >&2; "
+                                "test -z \"$(\"$SUDO_ASKPASS\")\" && sudo -k /usr/bin/id -un" :
                 scenario == 3 ? "/usr/bin/sudo -k -p TTY-RETRY /usr/bin/id -un" :
                 nested ? "test \"$(id -un)\" = tltest && /usr/bin/sudo -n /usr/bin/id -un"
                        : "sudo /usr/bin/id -un", nested);
         auto proc = term.sudoProcess;
         if (!proc)
             return 5;
-        bool answered = false;
+        bool answered = false, automatic = false;
         int status = -1;
         QObject::connect(proc, &QProcess::finished, &term, [&](int code) {
+            automatic = proc->property("askpassUsed").toBool();
             answered = proc->property("answered").toBool();
             status = code;
         });
@@ -59,9 +63,9 @@ inline int checkSudo() {
         }
         if (scenario == 3 && !retried)
             return 8;
-        if (term.sudoProcess || !answered || term.text().contains(QString::fromUtf8(password)) ||
+        if (automatic != (scenario >= 4) || term.sudoProcess || !answered || term.text().contains(QString::fromUtf8(password)) ||
             term.text().contains("root") == wrong || (!wrong && status != 0)) {
-            qWarning() << "nested" << nested << "wrong case" << wrong << "answered" << answered << "exit" << status;
+            qWarning() << "scenario" << scenario << "automatic" << automatic << "nested" << nested << "wrong case" << wrong << "answered" << answered << "exit" << status;
             return 6;
         }
     }

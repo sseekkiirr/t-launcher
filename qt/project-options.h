@@ -42,6 +42,11 @@ inline void lookupSudo(QProcess *proc, QString token, PasswordReady deliver) {
 #endif
 }
 
+} // namespace ui
+#ifdef Q_OS_LINUX
+#include "nested-sudo.h"
+#endif
+namespace ui {
 // Never paste a credential into the interactive shell. Only the isolated process
 // that produced this invocation's prompt receives a single password line.
 inline void watchSudo(Terminal *term, QProcess *proc, QByteArray marker,
@@ -177,9 +182,18 @@ inline void runSudo(QWidget *owner, Terminal *term, Obj project, QString code, b
             delete proc;
             return;
         }
-        cmd = "/usr/bin/sudo -S -p " + marker +
-              " -v && { /usr/bin/sudo -n -v </dev/null || exit 1; exec /bin/sh -c " +
-              shellQuote(code) + " </dev/tty 2>/dev/tty; }";
+#ifdef Q_OS_LINUX
+        if (!setupAskpass(proc, str(project, "credentialId"))) {
+            term->message("[sudo · не удалось подготовить помощник авторизации]");
+            delete proc;
+            return;
+        }
+#endif
+        cmd = "/usr/bin/sudo -S -p " + marker + " -v && ";
+#ifndef Q_OS_LINUX
+        cmd += "/usr/bin/sudo -n -v </dev/null && ";
+#endif
+        cmd += "exec /bin/sh -c " + shellQuote(code) + " </dev/tty 2>/dev/tty";
     } else {
         proc->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
     }

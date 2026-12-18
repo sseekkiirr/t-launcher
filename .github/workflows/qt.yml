@@ -57,6 +57,7 @@ jobs:
           set -eo pipefail
           for version in 22.04 26.04; do
             docker run --rm -v "$PWD/qt/sudo-check.sh:/check.sh:ro" -v "$(qmake -query QT_INSTALL_PREFIX):/qt:ro" \
+              -v "$PWD/build/tl-sudo-askpass:/tl-sudo-askpass:ro" \
               -v "$PWD/build/terminal:/test-terminal:ro" "ubuntu:$version" bash /check.sh 2>&1 | tee sudo-check.log || {
                 echo "::error::Ubuntu $version sudo test failed (exit $?) $(tail -14 sudo-check.log | tr '\r\n' ' ' | tail -c 1100)"
                 exit 1
