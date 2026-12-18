@@ -146,6 +146,7 @@ class TransferPage : public QWidget {
             })->setEnabled(enabled);
             add("X", "Отменить", [=] { send("cancel"); })->setEnabled(enabled);
         }
+        row->setSizeHint(4, wrap->sizeHint().expandedTo(QSize(120, 40)));
         list->setItemWidget(row, 4, wrap);
     }
     void redraw() {

@@ -116,6 +116,15 @@ inline int ui::Workspace::checkTransferView() {
         return 104;
     if (!shot.isEmpty())
         grab().save(shot + ".queue.png");
+    auto controls = list->itemWidget(list->topLevelItem(0), 4);
+    if (!controls || controls->findChildren<QPushButton *>().size() != 4)
+        return 141;
+    for (auto button : controls->findChildren<QPushButton *>()) {
+        if (!controls->rect().contains(button->geometry()) ||
+            button->contentsRect().height() < button->iconSize().height() ||
+            button->contentsRect().width() < button->iconSize().width())
+            return 142;
+    }
     QElapsedTimer gap;
     gap.start();
     progress(10000);

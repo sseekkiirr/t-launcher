@@ -3,6 +3,8 @@ QWidget#window,QDialog,QMenu,QMessageBox,QInputDialog { background:#17191f; }
 QWidget#sidebar,QTreeWidget { background:#12141a; }
 QTreeWidget { border:none; outline:none; padding:4px; }
 QTreeWidget::item { padding:8px 3px; border:none; border-radius:0; }
+QTreeWidget#transferList::item {padding:3px;}
+QTreeWidget#transferList QPushButton {padding:0;}
 QTreeWidget::item:hover,QPushButton:hover,QMenu::item:selected {background:#2b303b}
 QTreeWidget::item:selected,QPushButton:checked,QPushButton#play {background:#263849;color:#97d1ff}
 QPushButton { background:transparent; color:#b8bed0; border:0; padding:7px; border-radius:7px; }
