@@ -34,4 +34,8 @@ macdeployqt "$bundle" -executable="$contents/MacOS/tl-files" -always-overwrite -
 codesign --force --deep --sign - "$bundle"
 codesign --verify --deep --strict "$bundle"
 "$contents/MacOS/t-launcher-qt" --ui-check
+if [[ -z "${TL_STAGE_ROOT:-}" && "$version" == 0.0.0 ]]; then
+    touch "$stage/.verified"
+    python3 qt/prune-mac-builds.py
+fi
 echo "$bundle"
