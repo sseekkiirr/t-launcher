@@ -1,8 +1,6 @@
 """Produce and smoke-test the native package on its target runner."""
 from pathlib import Path
 import hashlib
-import json
-import plistlib
 import os
 import re
 import shutil
@@ -41,62 +39,24 @@ def windows(folder):
     licenses(folder)
 
 
-def test_mac_relauncher(current, work):
-    # Mimic Electron's fd 3 handshake and parent exit in a disposable layout.
-    relative = 'Contents/Frameworks/Electron Helper.app/Contents/MacOS/Electron Helper'
-    probe = work/'Relaunch probe.app'
-    helper = probe/relative
-    helper.parent.mkdir(parents=True)
-    shutil.copy2(current/relative, helper)
-    target = probe/'Contents/MacOS/t-launcher'
-    target.parent.mkdir()
-    target.write_text('#!/bin/sh\necho ready > "$TL_PROBE_RESULT"\n')
-    target.chmod(0o700)
-    marker = work/'restarted'
-    run(sys.executable, '-c', """
-import os, subprocess, sys
-reader, writer = os.pipe()
-with os.fdopen(reader, 'rb') as pipe:
-    subprocess.Popen(['/bin/sh', '-c', 'exec "$1" --type=relauncher 3>&1', 'sh', sys.argv[1]],
-                     stdout=writer)
-    os.close(writer)
-    assert pipe.read(1) == b'1'
-    assert not os.path.exists(os.environ['TL_PROBE_RESULT'])
-""", helper, env=dict(os.environ, TL_PROBE_RESULT=str(marker)))
-    import time
-    for _ in range(100):
-        if marker.exists() and marker.read_text().strip() == 'ready':
-            return
-        time.sleep(0.05)
-    raise RuntimeError('Legacy relaunch helper did not restart the application')
-
-
-def test_zip(archive, root, mac, bridge=None):
+def test_zip(archive, root, mac, old_path=False):
     # Use the production installer, including the restart path, inside a temporary folder.
-    work = root/('legacy update smoke' if bridge else 'update smoke')
+    work = root/('legacy update smoke' if old_path else 'update smoke')
     work.mkdir()
     stage = work/'stage'
     stage.mkdir()
     current = work/('t-launcher Qt.app' if mac else name)
     shutil.copyfile(archive, stage/'update.zip')
     binary = 'Contents/MacOS/t-launcher-qt' if mac else 't-launcher-qt.exe'
-    if bridge:
+    # Qt installed by an earlier Electron update may still use the old path.
+    previous_binary = binary
+    if old_path:
         current = work/('t-launcher.app' if mac else 't-launcher')
-        if mac:
-            run('ditto', '-x', '-k', bridge, work)
-            run('codesign', '--verify', '--deep', '--strict', current)
-            test_mac_relauncher(current, work)
-            assert plistlib.loads((current/'Contents/Info.plist').read_bytes())['CFBundleIdentifier'] == 'local.t-launcher.desktop'
-        else:
-            shutil.unpack_archive(bridge, work)
-            binary = 't-launcher.exe'
-        manifest = current/('Contents/Resources' if mac else 'resources')/'app/package.json'
-        assert json.loads(manifest.read_text()) == {'name': 't-launcher', 'version': version}
-        legacy = 'Contents/MacOS/t-launcher' if mac else 't-launcher.exe'
-        run(current/legacy, '--migration-check')
-    else:
-        (current/binary).parent.mkdir(parents=True, exist_ok=True)
-        (current/binary).write_text('previous')
+        previous_binary = 'Contents/MacOS/t-launcher' if mac else 't-launcher.exe'
+        if not mac:
+            binary = previous_binary
+    (current/previous_binary).parent.mkdir(parents=True, exist_ok=True)
+    (current/previous_binary).write_text('previous')
     env = dict(os.environ, TL_MODE='check', TL_PID='2147483646',
                TL_STAGE=str(stage), TL_CURRENT=str(current), TL_VERSION=version)
     if not mac:
@@ -113,10 +73,7 @@ def test_zip(archive, root, mac, bridge=None):
             run(ps, '-NoProfile', '-NonInteractive', '-Command',
                 Path('qt/windows-update.ps1').read_text(), env=env)
     previous, = work.glob('*.backup-*')
-    if bridge:
-        assert (previous/legacy).is_file()
-    else:
-        assert (previous/binary).read_text() == 'previous'
+    assert (previous/previous_binary).read_text() == 'previous'
     assert (current/binary).stat().st_size > 1000
 
 
@@ -179,71 +136,28 @@ Description: Native Qt terminal, command manager and SFTP client
     run('xvfb-run', '-a', target/name, '--ui-check', env=env)
 
 
-def compatibility(root, archive):
-    # Electron 0.1.2+ validates these exact paths and manifest before the swap.
-    mac = sys.platform == 'darwin'
-    if sys.platform.startswith('linux'):
-        dest = output/f't-launcher_{version}_amd64.deb'
-        control = root/'deb/DEBIAN/control'
-        with control.open('a') as file:
-            file.write('Conflicts: t-launcher\nReplaces: t-launcher\n')
-        run('dpkg-deb', '--root-owner-group', '--build', root/'deb', dest)
-        assert subprocess.check_output(['dpkg-deb', '-f', dest, 'Package'], text=True).strip() == name
-        return dest
-    dest = output/archive.name.replace('t-launcher-qt-', 't-launcher-')
-    folder = root/('t-launcher.app' if mac else 't-launcher')
-    if mac:
-        run('ditto', '-x', '-k', archive, root)
-        (root/'t-launcher Qt.app').rename(folder)
-        info = folder/'Contents/Info.plist'
-        plist = plistlib.loads(info.read_bytes())
-        plist.update(CFBundleIdentifier='local.t-launcher.desktop', CFBundleExecutable='t-launcher')
-        info.write_bytes(plistlib.dumps(plist))
-        (folder/'Contents/MacOS/t-launcher-qt').rename(folder/'Contents/MacOS/t-launcher')
-        helper = folder/'Contents/Frameworks/Electron Helper.app/Contents'
-        (helper/'MacOS').mkdir(parents=True)
-        (helper/'Info.plist').write_bytes(plistlib.dumps(dict(
-            CFBundleExecutable='Electron Helper', CFBundleIdentifier='local.t-launcher.relaunch',
-            CFBundlePackageType='APPL', CFBundleVersion=version, LSUIElement=True)))
-        run('clang', '-Os', 'qt/mac-relaunch.c', '-o', helper/'MacOS/Electron Helper')
-        run('codesign', '--force', '--sign', '-', helper.parent)
-    else:
-        shutil.copytree(root/name, folder)
-        (folder/'t-launcher-qt.exe').rename(folder/'t-launcher.exe')
-    manifest = folder/('Contents/Resources' if mac else 'resources')/'app/package.json'
-    manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest.write_text(json.dumps({'name': 't-launcher', 'version': version}), encoding='ascii')
-    if mac:
-        run('codesign', '--force', '--deep', '--sign', '-', folder)
-        run('ditto', '-c', '-k', '--keepParent', folder, dest)
-    else:
-        shutil.make_archive(str(dest.with_suffix('')), 'zip', root, folder.name)
-    test_zip(archive, root, mac, dest)
-    return dest
-
-
 def main(root):
     if sys.platform == 'darwin':
         bundle = Path(subprocess.check_output(['qt/mac-app.sh', build], text=True, env=dict(os.environ, TL_STAGE_ROOT=str(root))).strip().splitlines()[-1])
         archive = output/f'{name}-{version}-macos-arm64.zip'
         run('ditto', '-c', '-k', '--keepParent', bundle, archive)
-        test_zip(archive, root, True)
     elif sys.platform == 'win32':
         folder = root/name
         folder.mkdir()
         windows(folder)
         archive = output/f'{name}-{version}-windows-x64.zip'
         shutil.make_archive(str(archive.with_suffix('')), 'zip', root, name)
-        test_zip(archive, root, False)
     else:
         archive = output/f'{name}-{version}-linux-x64.deb'
         linux(root, archive)
-    for asset in (archive, compatibility(root, archive)):
-        if not 0 < asset.stat().st_size <= 512 * 1024 * 1024:
-            raise RuntimeError('Invalid update size')
-        digest = hashlib.sha256(asset.read_bytes()).hexdigest()
-        print(digest, asset.name)
-        Path(str(asset)+'.sha256').write_text(f'{digest}  {asset.name}\n', encoding='ascii')
+    if sys.platform in ('darwin', 'win32'):
+        for old_path in (False, True):
+            test_zip(archive, root, sys.platform == 'darwin', old_path)
+    if not 0 < archive.stat().st_size <= 512 * 1024 * 1024:
+        raise RuntimeError('Invalid update size')
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    print(digest, archive.name)
+    Path(str(archive)+'.sha256').write_text(f'{digest}  {archive.name}\n', encoding='ascii')
 
 
 if __name__ == '__main__':

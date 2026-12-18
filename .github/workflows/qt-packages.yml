@@ -53,7 +53,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: t-launcher-qt-${{ runner.os }}
-          path: packages/*
+          path: packages/t-launcher-qt-*
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
@@ -69,7 +69,7 @@ jobs:
       - working-directory: packages
         run: |
           sha256sum -c *.sha256
-          test "$(ls -1 *.zip *.deb | wc -l)" -eq 6
+          test "$(ls -1 *.zip *.deb | wc -l)" -eq 3
           sha256sum *.zip *.deb > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -93,7 +93,7 @@ jobs:
         with:
           name: Qt-SHA256SUMS
           path: packages
-      - name: Verify both updater channels and publish the tagged build
+      - name: Verify Qt packages and publish the tagged build
         working-directory: packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,9 +106,6 @@ jobs:
             "t-launcher-qt-$version-macos-arm64.zip"
             "t-launcher-qt-$version-windows-x64.zip"
             "t-launcher-qt-$version-linux-x64.deb"
-            "t-launcher-$version-macos-arm64.zip"
-            "t-launcher-$version-windows-x64.zip"
-            "t-launcher_${version}_amd64.deb"
           )
           diff <(sha256sum "${assets[@]}" | sort) <(sort SHA256SUMS)
           latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
@@ -118,6 +115,5 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
             --title "t-launcher Qt $version" \
-            --notes "Для новой установки выберите t-launcher-qt для вашей системы. Остальные пакеты предназначены для обновления с Electron. Перед переносом закройте Electron. Возобновляйте задания только в Qt." \
             "${assets[@]}" SHA256SUMS
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
