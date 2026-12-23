@@ -25,8 +25,6 @@ inline int checkSudo() {
     lookupSudo(&term, token, [&](QByteArray bytes) {
         inserted = bytes == password && term.insertSecret(bytes);
         bytes.fill(0);
-        if (inserted)
-            term.send("\r");
     });
     if (!wait("root") || !inserted || term.text().contains(QString::fromUtf8(password)))
         return 4;

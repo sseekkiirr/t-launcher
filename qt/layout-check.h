@@ -30,6 +30,29 @@ inline int ui::Workspace::checkLayout() {
     if (!key || !key->isHidden())
         return 124;
     controls.removeOne(key);
+    for (QString name : {"openLeft", "openRight"}) {
+        auto open = testTabs->cornerWidget()->findChild<QPushButton *>(name);
+        if (!open || open->icon().isNull())
+            return 149;
+        controls.removeOne(open);
+        open->click();
+        int i = name == "openLeft" ? 0 : 1;
+        auto view = explorers.value(active)->view();
+        if (!view["panels"].toArray().at(i)["local"].toBool() || (i && !view["two"].toBool()))
+            return 150;
+    }
+    descriptionButton->click();
+    auto description = pages->currentWidget();
+    description->findChild<QPushButton *>("addDescription")->click();
+    auto editor = description->findChild<QPlainTextEdit *>();
+    if (editor->isReadOnly())
+        return 151;
+    editor->setPlainText("one\ntwo");
+    description->findChild<QPushButton *>("saveDescription")->click();
+    if (!editor->isReadOnly() || str(current(), "description") != "one\ntwo")
+        return 152;
+    showFiles(false);
+    pump();
     if (controls.size() != 3)
         return 124;
     auto body = terminal->contentsRect();
@@ -73,7 +96,8 @@ inline int ui::Workspace::checkLayout() {
     projects.append(Obj{{"id", "other"}, {"name", "Other"}, {"host", "example.invalid"},
                         {"qtTabs", Arr{Obj{{"local", false}, {"name", "SSH 3"}},
                                        Obj{{"local", false}, {"name", "SSH 3"}}}}});
-    setGroups("cards", {Obj{{"group", "Shared"}, {"groupId", "shared"}}});
+    setGroups("cards", {Obj{{"group", "First"}, {"groupId", "a"}, {"pid", first}},
+                        Obj{{"group", "Other"}, {"groupId", "b"}, {"pid", "other"}}});
     refresh();
     pump();
     resizePanel(outer, 252);

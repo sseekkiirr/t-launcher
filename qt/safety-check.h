@@ -8,6 +8,18 @@ inline int ui::Workspace::checkSafety() {
                         {"qtTabs", Arr{Obj{{"name", "Server"}, {"local", false}}, "Legacy"}}});
     cards = Arr{Obj{{"id", "test"}, {"pid", key}, {"name", "Test"}, {"code", "echo test"}}};
     activate(key);
+    for (bool left : {false, true}) {
+        auto fixture = current();
+        fixture["remoteLeft"] = left;
+        fixture["localFolder"] = "/local-only";
+        Explorer explorer(service, fixture, {});
+        auto panels = explorer.view()["panels"].toArray();
+        if (panels.at(left ? 0 : 1)["local"].toBool() ||
+            panels.at(left ? 0 : 1)["folder"] != "/remote-only" ||
+            !panels.at(left ? 1 : 0)["local"].toBool() ||
+            panels.at(left ? 1 : 0)["folder"] != "/local-only")
+            return 157;
+    }
     auto tabs = terminals[key];
     auto page = static_cast<QStackedWidget *>(tabs->currentWidget());
     if (page->property("local").isValid() || page->count() != 1 || !plug->isHidden())
@@ -93,7 +105,7 @@ inline int ui::Workspace::checkSafety() {
         !passwordKey(Obj{{"host", "example.invalid"}}, false, common).isEmpty())
         return 149;
 #ifndef Q_OS_WIN
-    if (passwordKey(localProject, false, common) != own ||
+    if (passwordKey(localProject, false, common) != common ||
         passwordKey(Obj{}, false, common) != common ||
         passwordKey(sshProject, true, common) != common ||
         !passwordKey(sshProject, true, {}).isEmpty())
@@ -193,6 +205,13 @@ inline int ui::Workspace::checkSafety() {
             QKeyEvent key(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
             QApplication::sendEvent(&prompt, &key);
         };
+        prompt.readDirectory("\033]7;file://host/my%20");
+        prompt.readDirectory("folder\033\\");
+        if (prompt.lastDirectory != "/my folder")
+            return 158;
+        prompt.readDirectory("\033]7;file://t-launcher/my #folder\007");
+        if (prompt.lastDirectory != "/my #folder")
+            return 159;
         if (!waitFor("READY"))
             return 54;
         enter("bad");
@@ -200,7 +219,6 @@ inline int ui::Workspace::checkSafety() {
             return 55;
         if (prompt.insertSecret("bad\n") || !prompt.insertSecret("good"))
             return 156;
-        enter("");
         if (!waitFor("ACCEPTED") || prompt.text().contains("good"))
             return 56;
         enter("test");

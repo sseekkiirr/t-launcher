@@ -11,6 +11,7 @@
 #include <unistd.h>
 #ifdef Q_OS_MACOS
 #include <util.h>
+#include <libproc.h>
 #else
 #include <pty.h>
 #endif
@@ -40,6 +41,17 @@ class Pty {
     pid_t child = -1;
 #endif
 public:
+    QString workingDirectory() const {
+#ifdef Q_OS_MACOS
+        struct proc_vnodepathinfo paths{};
+        if (child > 0 && proc_pidinfo(child, PROC_PIDVNODEPATHINFO, 0, &paths, sizeof(paths)) == sizeof(paths))
+            return QFile::decodeName(paths.pvi_cdir.vip_path);
+#elif defined(Q_OS_LINUX)
+        if (child > 0)
+            return QFileInfo(QString("/proc/%1/cwd").arg(child)).symLinkTarget();
+#endif
+        return {};
+    }
     int exitCode=-1;
     void start(QStringList args, short cols, short rows, QString folder) {
 #ifdef Q_OS_WIN

@@ -239,8 +239,7 @@ class Preferences : public QDialog {
 #ifndef Q_OS_WIN
         section("Пароль sudo");
         list->addWidget(label("Локальный пароль sudo", "heading"));
-        auto info = label("Для локальных вкладок на этом компьютере. Если у локального проекта "
-                          "указан свой пароль, используется он. Для SSH задайте пароль в проекте.", "muted");
+        auto info = label("Для всех локальных вкладок на этом компьютере. Для SSH задайте пароль в проекте.", "muted");
         info->setWordWrap(true);
         list->addWidget(info);
         auto password = new QLineEdit;
@@ -253,7 +252,7 @@ class Preferences : public QDialog {
         list->addWidget(clearPassword);
         connect(clearPassword, &QCheckBox::toggled, password, &QLineEdit::setDisabled);
         auto hint = label("Когда терминал запросит пароль, нажмите значок ключа рядом с вкладками. "
-                          "Пароль вставится без Enter. В обычной командной строке он может быть виден.", "muted");
+                          "Ключ отправляет пароль и Enter. Нажимайте только при запросе пароля sudo.", "muted");
         hint->setWordWrap(true);
         list->addWidget(hint);
 #endif

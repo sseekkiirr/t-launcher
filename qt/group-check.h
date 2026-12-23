@@ -145,7 +145,7 @@ inline int ui::Workspace::checkGroups() {
     auto opened = str(cards.first().toObject(), "id");
     expanded = opened;
     invoke("nextProject");
-    if (active != rootId || !search->text().isEmpty() || filters->checkedId() != 0)
+    if (active != rootId || !search->text().isEmpty() || filters->checkedId() != 1)
         return 67;
     filters->button(2)->click();
     search->setText("Separate");
@@ -181,7 +181,7 @@ inline int ui::Workspace::checkGroups() {
     if (!str(cards.last().toObject(), "pid").isEmpty() || groups->topLevelItemCount() != 3 ||
         groups->topLevelItem(1)->text(1) != "1")
         return 57;
-    filters->button(0)->click();
+    filters->button(1)->click();
     if (scroll->widget()->layout()->contentsMargins().left() != 12)
         return 146;
     toggleGroups->click();
@@ -190,10 +190,12 @@ inline int ui::Workspace::checkGroups() {
     toggleGroups->click();
     if (scroll->widget()->layout()->contentsMargins().left() != 12)
         return 148;
+    filters->button(2)->click();
     groups->itemClicked(groups->topLevelItem(1), 0);
     if (selected != ungrouped || scroll->widget()->findChildren<QFrame *>("card").size() != 1)
         return 58;
     search->setText("Created");
+    filters->button(1)->click();
     if (groups->topLevelItem(1)->text(1) != "0" || groups->topLevelItem(0)->text(1) != "1")
         return 59;
     search->clear();

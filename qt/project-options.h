@@ -13,6 +13,8 @@ struct ProjectOptions {
     QComboBox *connection = nullptr, *palette = nullptr;
     QCheckBox *retry = nullptr, *clear = nullptr;
     QLineEdit *password = nullptr;
+    QLineEdit *localFolder = nullptr;
+    QPushButton *remoteLeft = nullptr;
     bool remote() const { return connection->currentIndex() == 1; }
     void build(QFormLayout &form, Obj item, QLineEdit *host, QLineEdit *port, QLineEdit *key,
                QLineEdit *folder, QCheckBox *automatic) {
@@ -70,6 +72,29 @@ struct ProjectOptions {
             if (!dir.isEmpty())
                 folder->setText(dir);
         });
+        localFolder = new QLineEdit(item["localFolder"].toString("~"));
+        auto choose = localFolder->addAction(icon("Folder"), QLineEdit::TrailingPosition);
+        QObject::connect(choose, &QAction::triggered, owner, [=] {
+            auto dir = QFileDialog::getExistingDirectory(owner, "Локальная папка", localFolder->text());
+            if (!dir.isEmpty())
+                localFolder->setText(dir);
+        });
+        form.addRow("Локальная папка", localFolder);
+        auto sides = new QWidget;
+        auto bar = new QHBoxLayout(sides);
+        bar->setContentsMargins(0, 0, 0, 0);
+        bar->setSpacing(0);
+        remoteLeft = new QPushButton("Слева");
+        auto right = new QPushButton("Справа");
+        for (auto b : {remoteLeft, right}) {
+            b->setCheckable(true);
+            b->setAutoExclusive(true);
+            bar->addWidget(b);
+        }
+        remoteLeft->setStyleSheet("border-radius:14px;border-top-right-radius:0;border-bottom-right-radius:0");
+        right->setStyleSheet("border-radius:14px;border-top-left-radius:0;border-bottom-left-radius:0");
+        (item["remoteLeft"].toBool() ? remoteLeft : right)->setChecked(true);
+        form.addRow("SSH в проводнике", sides);
         retry = new QCheckBox("Переподключаться при обрыве SSH");
         retry->setToolTip("До трёх попыток через 3, 6 и 12 секунд. Команды не повторяются.");
         retry->setChecked(item["autoReconnect"].toBool());
@@ -108,16 +133,11 @@ struct ProjectOptions {
             for (QWidget *w : QList<QWidget *>{host, key, port, automatic, retry})
                 form.setRowVisible(w, remote());
             browse->setVisible(!remote());
-#ifdef Q_OS_WIN
-            bool allowed = remote();
-#else
-            bool allowed = true;
-#endif
-            for (QWidget *w : QList<QWidget *>{password, note})
-                form.setRowVisible(w, allowed);
-            note->setText(remote() ? "При смене SSH-подключения сохранённый пароль удаляется."
-                                   : "Пароль проекта имеет приоритет. Без него используется общий локальный пароль.");
-            form.setRowVisible(clear, stored && allowed);
+            static_cast<QLabel *>(form.labelForField(folder))->setText(
+                remote() ? "Папка на сервере" : "Рабочая папка");
+            for (QWidget *w : QList<QWidget *>{localFolder, sides, password, note})
+                form.setRowVisible(w, remote());
+            form.setRowVisible(clear, stored && remote());
         };
         QObject::connect(connection, &QComboBox::currentIndexChanged, owner, show);
         show();

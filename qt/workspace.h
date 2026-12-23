@@ -167,7 +167,65 @@ class Workspace : public QWidget {
         refresh();
     }
 
+    QPushButton *descriptionButton = nullptr;
+    QSet<QString> descriptionViews;
+    QHash<QString, QWidget *> descriptions;
+    void showDescription() {
+        queueViews.remove(active);
+        descriptionViews.insert(active);
+        commandsButton->setChecked(false);
+        filesButton->setChecked(false);
+        queueButton->setChecked(false);
+        descriptionButton->setChecked(true);
+        if (!descriptions.contains(active)) {
+            auto page = new QWidget;
+            auto layout = new QVBoxLayout(page);
+            auto text = new QPlainTextEdit(str(current(), "description"));
+            auto tools = row(layout);
+            auto edit = new QPushButton("Редактировать описание");
+            auto commit = new QPushButton("Сохранить");
+            commit->setObjectName("saveDescription");
+            auto cancel = new QPushButton("Отмена");
+            for (auto b : {edit, commit, cancel})
+                tools->addWidget(b);
+            tools->addStretch();
+            layout->addWidget(text, 1);
+            auto add = new QPushButton("Добавить описание");
+            add->setObjectName("addDescription");
+            layout->addWidget(add, 1, Qt::AlignCenter);
+            auto display = [=](bool editing) {
+                bool empty = text->toPlainText().trimmed().isEmpty();
+                add->setVisible(!editing && empty);
+                edit->setVisible(!editing && !empty);
+                commit->setVisible(editing);
+                cancel->setVisible(editing);
+                text->setVisible(editing || !empty);
+                text->setReadOnly(!editing);
+                if (editing)
+                    text->setFocus();
+            };
+            for (auto b : {edit, add})
+                connect(b, &QPushButton::clicked, page, [=] { display(true); });
+            connect(cancel, &QPushButton::clicked, page, [=] {
+                text->setPlainText(str(current(), "description"));
+                display(false);
+            });
+            connect(commit, &QPushButton::clicked, page, [=] {
+                auto p = current();
+                p["description"] = text->toPlainText();
+                put(projects, p);
+                save();
+                display(false);
+            });
+            display(false);
+            descriptions.insert(active, page);
+            pages->addWidget(page);
+        }
+        pages->setCurrentWidget(descriptions.value(active));
+    }
     void showQueue() {
+        descriptionViews.remove(active);
+        descriptionButton->setChecked(false);
         queueViews.insert(active);
         filesButton->setChecked(false);
         commandsButton->setChecked(false);
@@ -175,6 +233,8 @@ class Workspace : public QWidget {
         pages->setCurrentWidget(transfers);
     }
     void showFiles(bool on) {
+        descriptionViews.remove(active);
+        descriptionButton->setChecked(false);
         queueViews.remove(active);
         queueButton->setChecked(false);
         auto p = current();
@@ -205,7 +265,7 @@ class Workspace : public QWidget {
     QString file, active, selected, expanded;
     struct CommandView {
         QString query, group, card;
-        int filter = 0;
+        int filter = 1;
     };
     QHash<QString, CommandView> commandViews;
     Obj db;
@@ -409,7 +469,7 @@ class Workspace : public QWidget {
 #ifdef Q_OS_WIN
         return {};
 #else
-        return !str(project, "host").isEmpty() || own.isEmpty() ? common : own;
+        return common;
 #endif
     }
     Terminal *passwordTarget(QString &token) const {
@@ -436,8 +496,8 @@ class Workspace : public QWidget {
         key->setVisible(passwordTarget(token) != nullptr);
         key->setEnabled(true);
         key->setToolTip(token == str(db, "localCredentialId")
-            ? "Вставить локальный пароль sudo без Enter"
-            : "Вставить пароль sudo проекта без Enter");
+            ? "Вставить локальный пароль sudo и нажать Enter"
+            : "Вставить пароль sudo проекта и нажать Enter");
     }
     void insertPassword() {
         QString token;
@@ -464,7 +524,31 @@ class Workspace : public QWidget {
                     : "Не удалось вставить пароль. Проверьте вкладку и повторите попытку.");
         });
     }
+    void connectionStatus(QTreeWidgetItem *item, QTabWidget *tabs) {
+        bool online = false;
+        for (int i = 0; tabs && i < tabs->count(); ++i) {
+            auto page = static_cast<QStackedWidget *>(tabs->widget(i));
+            auto term = dynamic_cast<Terminal *>(page->currentWidget());
+            if (term && term->connected.isValid() && !term->property("closed").toBool()) {
+                online = true;
+                break;
+            }
+        }
+        item->setIcon(1, icon("Plug", online ? "#36bc85" : "#9499a3"));
+        item->setToolTip(1, online ? "Подключён" : "Не подключён");
+    }
+    void updateStatus(QTabWidget *tabs) {
+        if (!tabs->property("remote").toBool())
+            return;
+        auto uid = terminals.key(tabs);
+        if (uid.isEmpty())
+            return;
+        for (QTreeWidgetItemIterator it(side); *it; ++it)
+            if ((*it)->data(0, Qt::UserRole + 1).toString() == uid)
+                connectionStatus(*it, tabs);
+    }
     void plugState(QTabWidget *tabs, QStackedWidget *page) {
+        updateStatus(tabs);
         if (sessions->currentWidget() != tabs || tabs->currentWidget() != page)
             return;
         updatePasswordButton();
@@ -491,7 +575,7 @@ class Workspace : public QWidget {
         auto folder = page->property("folder").toString();
         if (folder.isEmpty())
             folder = page->property("local").toBool() && !str(p, "host").isEmpty()
-                         ? "~" : str(p, "folder");
+                         ? str(p, "localFolder") : str(p, "folder");
         QStringList args;
         QString marker;
         if (host.isEmpty()) {
@@ -504,7 +588,11 @@ class Workspace : public QWidget {
                 return;
             }
 #ifdef Q_OS_WIN
-            args = {"powershell.exe", "-NoLogo"};
+            args = {"powershell.exe", "-NoLogo", "-NoExit", "-Command",
+                    "$global:tlPrompt = $function:prompt; function global:prompt { "
+                    "if ($pwd.Provider.Name -eq 'FileSystem') { "
+                    "[Console]::Write(([char]27).ToString() + ']7;' + ([uri]$pwd.Path).AbsoluteUri + [char]7) }; "
+                    "& $global:tlPrompt }"};
 #else
             args = {qEnvironmentVariable("SHELL", "/bin/sh"), "-l"};
 #endif
@@ -521,11 +609,17 @@ class Workspace : public QWidget {
             args << "--" << host;
             marker = "777;" + id();
             QString command = "cd -- " + shellDirectory(folder) + " || exit 72; ";
+            // Preserve any existing prompt hook. Bash runs this before each prompt.
+            command += "if [ -z \"$PROMPT_COMMAND\" ]; then export PROMPT_COMMAND=" +
+                       shellQuote("printf '\\033]7;file://t-launcher%s\\007' \"$PWD\"") + "; fi; ";
             args << (command + "printf '\\033]" + marker +
                      "\\007' && exec \"${SHELL:-/bin/sh}\" -i");
             folder.clear();
         }
         auto terminal = new Terminal(args, folder);
+        terminal->lastDirectory = host.isEmpty() ? folder : page->property("folder").toString();
+        if (terminal->lastDirectory.isEmpty())
+            terminal->lastDirectory = str(p, "folder");
         terminal->applyTheme(str(p, "terminalTheme"));
         terminal->waiting = marker.toUtf8();
         terminal->onConnected = [=] { plugState(tabs, page); };
@@ -690,10 +784,34 @@ class Workspace : public QWidget {
         auto r = new QHBoxLayout(tools);
         r->setContentsMargins(0, 0, 6, 0);
         r->addWidget(button("Plus", "Новая вкладка", [=] { addTab(tabs); }));
-        auto key = button("Key", "Вставить пароль sudo без Enter", [this] { insertPassword(); });
+        auto key = button("Key", "Вставить пароль sudo и нажать Enter", [this] { insertPassword(); });
         key->setObjectName("insertSudo");
         key->hide();
         r->addWidget(key);
+        for (int i : {0, 1}) {
+            auto open = button(i ? "OpenRight" : "OpenLeft",
+                               i ? "Открыть в правом проводнике" : "Открыть в левом проводнике",
+                               [=] {
+                auto page = qobject_cast<QStackedWidget *>(tabs->currentWidget());
+                auto term = page ? dynamic_cast<Terminal *>(page->currentWidget()) : nullptr;
+                if (!term || term->property("closed").toBool() || !term->waiting.isEmpty())
+                    return;
+                bool local = !tabs->property("remote").toBool() || page->property("local").toBool();
+                auto path = local ? term->pty.workingDirectory() : QString();
+                if (path.isEmpty())
+                    path = term->lastDirectory;
+#ifdef Q_OS_WIN
+                if (local && path.size() > 2 && path.startsWith('/') && path.at(2) == ':')
+                    path.remove(0, 1);
+#endif
+                if (mode == "full")
+                    layoutMode("");
+                showFiles(true);
+                explorers.value(active)->openDirectory(i, local, path.isEmpty() ? "~" : path);
+            });
+            open->setObjectName(i ? "openRight" : "openLeft");
+            r->addWidget(open);
+        }
         r->addWidget(button("PanelBottomClose", "Свернуть или восстановить терминал",
                             [this] { layoutMode(mode == "small" ? "" : "small"); }));
         r->addWidget(button("Maximize2", "Развернуть или восстановить терминал",
@@ -703,6 +821,7 @@ class Workspace : public QWidget {
         connect(tabs, &QTabWidget::tabCloseRequested, this, [=](int i) {
             auto page = tabs->widget(i);
             tabs->removeTab(i);
+            updateStatus(tabs);
             page->deleteLater();
             if (!tabs->count())
                 addTab(tabs);
@@ -843,7 +962,9 @@ class Workspace : public QWidget {
         search->setText(view.query);
         loading = false;
         service->sync(projects);
-        if (queueViews.contains(active) || (!exploring.contains(active) &&
+        if (descriptionViews.contains(active))
+            showDescription();
+        else if (queueViews.contains(active) || (!exploring.contains(active) &&
                 p["rememberLayout"].toBool() && p["qtQueue"].toBool())) {
             if (!exploring.contains(active))
                 exploring[active] = p["qtExploring"].toBool();
@@ -948,7 +1069,7 @@ class Workspace : public QWidget {
                   *desc = nullptr;
         QCheckBox *rememberView = nullptr, *automatic = nullptr, *common = nullptr;
         QComboBox *glyph = nullptr;
-        QPlainTextEdit *code = nullptr;
+        QPlainTextEdit *code = nullptr, *comment = nullptr;
         QString color = str(item, folder ? "groupColor" : "color");
         if (!folder && project) {
             host = field("SSH-хост", str(item, "host"));
@@ -973,6 +1094,10 @@ class Workspace : public QWidget {
             new ShellHighlight(code->document());
             code->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
             form.addRow("Команда", code);
+            comment = new QPlainTextEdit(str(item, "comment"));
+            comment->setPlaceholderText("Необязательно");
+            comment->setMaximumHeight(84);
+            form.addRow("Комментарий", comment);
             glyph = new QComboBox;
             for (QString g : {"Shell", "Folder", "Files", "HardDrive", "Monitor", "GitBranch",
                               "Box", "Cloud", "Database", "Rocket", "Star", "Server", "Globe"})
@@ -1151,7 +1276,7 @@ class Workspace : public QWidget {
             }
             if (!project) {
                 selected = remove ? "" : uid;
-                if (!remove && filters->checkedId() != 0)
+                if (!remove)
                     filters->button(scope.isEmpty() ? 2 : 1)->setChecked(true);
             }
         } else {
@@ -1209,6 +1334,16 @@ class Workspace : public QWidget {
                     sessions->removeWidget(old);
                     old->deleteLater();
                 }
+                item["localFolder"] = options.localFolder->text().trimmed();
+                item["remoteLeft"] = options.remoteLeft->isChecked();
+                if (reset || str(before, "localFolder") != str(item, "localFolder") ||
+                    before["remoteLeft"].toBool() != item["remoteLeft"].toBool()) {
+                    item.remove("qtExplorer");
+                    if (auto e = explorers.take(uid)) {
+                        pages->removeWidget(e);
+                        e->deleteLater();
+                    }
+                }
                 if (reset || !rememberView->isChecked()) {
                     item.remove("qtExplorer");
                     item.remove("qtExploring");
@@ -1220,12 +1355,11 @@ class Workspace : public QWidget {
                     commandViews.remove(uid);
                     exploring.remove(uid);
                     queueViews.remove(uid);
-                    if (auto e = explorers.take(uid)) {
-                        pages->removeWidget(e);
-                        e->deleteLater();
-                    }
                 }
                 if (remove) {
+                    descriptionViews.remove(uid);
+                    if (auto page = descriptions.take(uid))
+                        page->deleteLater();
                     for (int i = cards.size() - 1; i >= 0; --i)
                         if (cards.at(i)["pid"].toString() == uid)
                             cards.removeAt(i);
@@ -1250,13 +1384,14 @@ class Workspace : public QWidget {
             }
             item["code"] = code->toPlainText();
             item["desc"] = desc->text();
+            item["comment"] = comment->toPlainText();
             item["icon"] = glyph->currentText();
             item["pid"] = scope;
             item["color"] = color;
             commitGroup();
             put(cards, item, remove);
             selected = gid.isEmpty() && selected == ungrouped ? ungrouped : gid;
-            if (!remove && filters->checkedId() != 0)
+            if (!remove)
                 filters->button(scope.isEmpty() ? 2 : 1)->setChecked(true);
         }
         refresh();
@@ -1304,7 +1439,7 @@ class Workspace : public QWidget {
             if (!project && !inScope(g))
                 continue;
             auto key = groupId(g);
-            auto node = new QTreeWidgetItem(root, {str(g, "group"), QString::number(counts.value(key))});
+            auto node = new QTreeWidgetItem(root, {str(g, "group"), project ? QString() : QString::number(counts.value(key))});
             node->setToolTip(0, str(g, "group") + (!project && pid.isEmpty() ? " · Общие" : ""));
             nodes[key] = node;
             node->setData(0, Qt::UserRole, key);
@@ -1336,6 +1471,8 @@ class Workspace : public QWidget {
                 item->setData(0, Qt::UserRole + 1, str(p, "id"));
                 item->setToolTip(0, tip(str(p, "name"), "project:" + str(p, "id")));
                 item->setIcon(0, icon(str(p, "host").isEmpty() ? "Monitor" : "Server"));
+                if (!str(p, "host").isEmpty())
+                    connectionStatus(item, terminals.value(str(p, "id")));
                 if (str(p, "id") == active)
                     view->setCurrentItem(item);
             }
@@ -1460,6 +1597,14 @@ class Workspace : public QWidget {
         layout->addStretch();
         if (!large || !str(c, "desc").isEmpty())
             layout->addWidget(new CardText(str(c, "desc"), false, !large));
+        if (large && !str(c, "comment").trimmed().isEmpty()) {
+            auto note = new QLabel(str(c, "comment"));
+            note->setObjectName("commandComment");
+            note->setTextFormat(Qt::PlainText);
+            note->setWordWrap(true);
+            note->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            layout->addWidget(note);
+        }
         auto line = new QFrame;
         line->setObjectName("code");
         auto actions = new QHBoxLayout(line);
@@ -1850,6 +1995,7 @@ class Workspace : public QWidget {
         switcher->setContentsMargins(18, 0, 18, 0);
         commandsButton = button("Shell", "Команды", [this] { showFiles(false); }, "Команды");
         filesButton = button("Folder", "Проводник", [this] { showFiles(true); }, "Проводник");
+        descriptionButton = button("File", "Описание", [this] { showDescription(); }, "Описание");
         queueButton = button("ListOrdered", "Очередь передач", [this] { showQueue(); }, "Очередь передач");
         transfers->indicator = [this](int running, int attention, int paused) {
             QString text = "Очередь передач";
@@ -1873,7 +2019,7 @@ class Workspace : public QWidget {
             queueButton->setToolTip(details.isEmpty() ? "Очередь передач" : details.join("\n"));
             queueButton->setAccessibleName(queueButton->toolTip());
         };
-        for (auto b : {commandsButton, filesButton, queueButton}) {
+        for (auto b : {commandsButton, filesButton, descriptionButton, queueButton}) {
             b->setCheckable(true);
             switcher->addWidget(b);
         }
@@ -1904,13 +2050,13 @@ class Workspace : public QWidget {
         add->setObjectName("primary");
         tools->addWidget(add);
         auto filter = row(commands);
-        for (QString text : {"Все", "Проект", "Общие"}) {
+        for (QString text : {"Проект", "Общие"}) {
             auto btn = button("", text, [this] {
                 tree(groups, "cards");
                 render();
             }, text);
             btn->setCheckable(true);
-            filters->addButton(btn, filters->buttons().size());
+            filters->addButton(btn, filters->buttons().size() + 1);
             filter->addWidget(btn);
         }
         filter->addStretch();
@@ -2169,6 +2315,7 @@ class Workspace : public QWidget {
                 {"group", "Build"}, {"groupId", uid}, {"groupColor", "#a5dc83"}, {"pid", active}}});
         auto item = cards.first().toObject();
         item["color"] = "#ff99bd";
+        item["comment"] = "line one\nline two";
         item["groupId"] = uid;
         item["group"] = "Build";
         item["code"] =
@@ -2183,7 +2330,7 @@ class Workspace : public QWidget {
         refresh();
         pump();
         auto first = scroll->widget()->findChild<QFrame *>("card");
-        if (!first || first->property("tint").toString() != "#ff99bd")
+        if (!first || first->findChild<QLabel *>("commandComment") || first->property("tint").toString() != "#ff99bd")
             return 3;
         auto rowCards = scroll->widget()->findChildren<QFrame *>("card");
         if (columns > 1 && (first->height() != rowCards[1]->height() ||
@@ -2198,6 +2345,9 @@ class Workspace : public QWidget {
         render();
         pump();
         first = scroll->widget()->findChild<QFrame *>("card");
+        auto comment = first->findChild<QLabel *>("commandComment");
+        if (!comment || comment->text() != str(item, "comment"))
+            return 153;
         if (first->height() <= before || scroll->horizontalScrollBar()->maximum())
             return 4;
         if (auto shot = qEnvironmentVariable("TL_SHOT"); !shot.isEmpty())

@@ -244,6 +244,10 @@ class Explorer : public QWidget {
         p.message->hide();
         p.open->setVisible(defer);
     }
+    QString projectFolder(bool local) const {
+        auto path = str(project, local && !str(project, "host").isEmpty() ? "localFolder" : "folder");
+        return path.isEmpty() ? "~" : path;
+    }
     void build(int i, Obj saved) {
         auto &p = panes[i];
         auto layout = new QVBoxLayout(p.container);
@@ -251,12 +255,16 @@ class Explorer : public QWidget {
         auto bar = row(layout);
         p.location = button("", "Переключить расположение", [this, i] {
             auto local = !panes[i].list->local;
-            location(i, local, local ? "~" : str(project, "folder"), false);
+            location(i, local, projectFolder(local), false);
             load(i);
         });
         bar->addWidget(p.location);
         p.up = button("ArrowUp", "На уровень выше", [this, i] { load(i, panes[i].parent); });
         bar->addWidget(p.up);
+        bar->addWidget(button("", "Домашняя папка пользователя", [this, i] { load(i, "~"); }, "~"));
+        bar->addWidget(button("House", "Папка проекта", [this, i] {
+            load(i, projectFolder(panes[i].list->local));
+        }));
         p.address->setMinimumWidth(60);
         p.address->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(p.address, &QLineEdit::returnPressed, this, [this, i] { load(i); });
@@ -308,10 +316,10 @@ class Explorer : public QWidget {
                 context(i, item->data(0, Qt::UserRole).toJsonObject());
         });
         bool remoteProject = !str(project, "host").isEmpty();
-        bool local = !remoteProject || saved["local"].toBool(i == 1);
+        bool local = !remoteProject || saved["local"].toBool(i == int(project["remoteLeft"].toBool()));
         QString folder = str(saved, "folder");
         if (folder.isEmpty())
-            folder = (remoteProject && local) ? "~" : str(project, "folder");
+            folder = projectFolder(local);
         location(i, local, folder.isEmpty() ? "~" : folder, !local && !saved.isEmpty());
         split->addWidget(p.container);
     }
@@ -335,7 +343,7 @@ class Explorer : public QWidget {
             "Две панели");
         two->setObjectName("dualPane");
         two->setCheckable(true);
-        two->setChecked(saved["two"].toBool());
+        two->setChecked(saved["two"].toBool(!str(project, "host").isEmpty()));
         tools->addWidget(two);
         split->setChildrenCollapsible(false);
         split->setHandleWidth(3);
@@ -347,6 +355,14 @@ class Explorer : public QWidget {
         split->setSizes({first, 1000 - first});
         split->restoreState(QByteArray::fromBase64(str(saved, "split").toLatin1()));
         panes[1].container->setVisible(two->isChecked());
+    }
+    void openDirectory(int i, bool local, QString path) {
+        if (i == 1 && !two->isChecked()) {
+            two->setChecked(true);
+            panes[1].container->show();
+        }
+        location(i, local, path, false);
+        load(i);
     }
     Obj view() const {
         Arr panels;

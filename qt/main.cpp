@@ -204,6 +204,36 @@ class Terminal : public QWidget {
     }
 public:
     std::function<void()> onConnected;
+    QString lastDirectory;
+    QByteArray directoryBuffer;
+    void readDirectory(const QByteArray &data) {
+        directoryBuffer += data;
+        const QByteArray prefix = "\033]7;file://";
+        while (true) {
+            auto start = directoryBuffer.indexOf(prefix);
+            if (start < 0) {
+                directoryBuffer = directoryBuffer.right(prefix.size() - 1);
+                return;
+            }
+            directoryBuffer.remove(0, start);
+            auto end = directoryBuffer.indexOf('\a');
+            auto st = directoryBuffer.indexOf("\033\\");
+            if (end < 0 || (st >= 0 && st < end))
+                end = st;
+            if (end < 0) {
+                if (directoryBuffer.size() > 16384)
+                    directoryBuffer.clear();
+                return;
+            }
+            auto url = directoryBuffer.mid(4, end - 4);
+            // The built-in Bash hook emits raw PWD. Other OSC 7 senders use file URLs.
+            auto path = url.startsWith("file://t-launcher/")
+                ? QString::fromUtf8(url.mid(17)) : QUrl::fromEncoded(url).path();
+            if (path.startsWith('/') && !path.contains(QChar::Null))
+                lastDirectory = path;
+            directoryBuffer.remove(0, end + 1);
+        }
+    }
     bool insertSecret(const QByteArray &secret) {
         if (!waiting.isEmpty() || property("closed").toBool() || secret.isEmpty())
             return false;
@@ -212,7 +242,10 @@ public:
                 return false;
         offset = 0;
         anchor = -1;
-        if (!pty.writeSecret(secret))
+        auto line = secret + '\r';
+        const bool sent = pty.writeSecret(line);
+        line.fill(0);
+        if (!sent)
             return false;
         setFocus();
         update();
@@ -336,6 +369,7 @@ public:
                         if (onConnected) onConnected();
                     } else received=received.right(8192);
                 }
+                readDirectory(data);
                 vterm_input_write(vt,data.constData(),data.size());
                 vterm_screen_flush_damage(screen);
                 update();
