@@ -281,9 +281,9 @@ class Workspace : public QWidget {
     QPushButton *dualButton = nullptr;
     QWidget *contextBar = new QWidget, *infoDivider = new QWidget;
     void updateDivider() {
-        bool near = heading->sizeHint().width() + 24 >= heading->width() ||
+        bool needsDivider = heading->sizeHint().width() + 24 >= heading->width() ||
                     address->sizeHint().width() + 24 >= address->width();
-        infoDivider->setStyleSheet(near ? "background:rgba(181,189,204,55)" : "background:transparent");
+        infoDivider->setStyleSheet(needsDivider ? "background:rgba(181,189,204,55)" : "background:transparent");
     }
     QPushButton *plug = nullptr, *toggleGroups = nullptr;
     QButtonGroup *filters = new QButtonGroup(this);
