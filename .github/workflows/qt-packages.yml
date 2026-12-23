@@ -2,20 +2,20 @@ name: Qt packages
 on:
   workflow_dispatch:
   push:
-    branches: [codex/qt-rewrite, codex/verify-0.2.1, main]
-    tags: ['v*', 'qt-v*']
-    paths: ['qt/**', 'packaging/rocket*', '.github/workflows/qt-packages.yml']
+    branches: [codex/qt-rewrite, codex/verify-0.2.1, main, 'codex/release-v*']
+    tags: ['qt-v*']
+    paths: ['mac-package/**', 'qt/**', 'packaging/rocket*', '.github/workflows/qt-packages.yml']
 permissions:
   contents: read
 jobs:
   release-tests:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/release-v')
     uses: ./.github/workflows/qt.yml
   package:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15, windows-2022]
+        os: [ubuntu-22.04, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -39,12 +39,14 @@ jobs:
         run: |
           set -eo pipefail
           version=0.0.0
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          if [[ "$GITHUB_REF_NAME" == codex/release-v* ]]; then
+            version="${GITHUB_REF_NAME#codex/release-v}"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
             [[ "$GITHUB_REF_NAME" =~ ^(qt-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
             version="${GITHUB_REF_NAME#*v}"
           fi
           if [[ "$RUNNER_OS" == Windows ]]; then export CC=clang-cl CXX=clang-cl; fi
-          if [[ "$RUNNER_OS" == macOS ]]; then test "$(uname -m)" = arm64; export SHELL=/bin/bash; fi
           (cmake -S qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTL_CHECK=OFF -DTL_RELEASE="$version" &&
            cmake --build build && python qt/package.py "$version") 2>&1 | tee package.log || {
             echo "::error::$(tail -22 package.log | tr '\n' ' ' | cut -c1-2800)"
@@ -57,8 +59,37 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
+  local-mac:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/release-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify local archive against release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=${GITHUB_REF_NAME#codex/release-}
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse HEAD^)" = "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)"
+          git diff --exit-code HEAD^ HEAD -- . ':!mac-package/'
+          cd mac-package
+          file="t-launcher-qt-${tag#v}-macos-arm64.zip"
+          sha256sum "$file" | diff - "$file.sha256"
+          unzip -tq "$file"
+          unzip -p "$file" 't-launcher Qt.app/Contents/Info.plist' | python3 -c 'import sys,plistlib; assert plistlib.loads(sys.stdin.buffer.read())["CFBundleShortVersionString"] == sys.argv[1]' "${tag#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: t-launcher-qt-macOS
+          path: mac-package/t-launcher-qt-*-macos-arm64.zip*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
   checksums:
-    needs: package
+    needs: [package, local-mac]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v5
@@ -77,7 +108,7 @@ jobs:
           path: packages/SHA256SUMS
           retention-days: 14
   publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/release-v')
     needs: [release-tests, checksums]
     runs-on: ubuntu-latest
     permissions:
@@ -100,8 +131,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          version=${GITHUB_REF_NAME#v}
+          tag=${GITHUB_REF_NAME#codex/release-}
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version=${tag#v}
           assets=(
             "t-launcher-qt-$version-macos-arm64.zip"
             "t-launcher-qt-$version-windows-x64.zip"
@@ -110,10 +142,10 @@ jobs:
           diff <(sha256sum "${assets[@]}" | sort) <(sort SHA256SUMS)
           latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
           if [[ -n "$latest" ]]; then
-            [[ "$latest" != "$GITHUB_REF_NAME" ]]
-            [[ "$(printf '%s\n' "$latest" "$GITHUB_REF_NAME" | sort -V | tail -1)" == "$GITHUB_REF_NAME" ]]
+            [[ "$latest" != "$tag" ]]
+            [[ "$(printf '%s\n' "$latest" "$tag" | sort -V | tail -1)" == "$tag" ]]
           fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
+          gh release create "$tag" --verify-tag --draft --generate-notes \
             --title "t-launcher Qt $version" \
             "${assets[@]}" SHA256SUMS
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          gh release edit "$tag" --draft=false --latest
