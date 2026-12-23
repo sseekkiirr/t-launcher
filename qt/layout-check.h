@@ -93,7 +93,9 @@ inline int ui::Workspace::checkLayout() {
     auto project = current();
     project["rememberLayout"] = true;
     put(projects, project);
-    projects.append(Obj{{"id", "other"}, {"name", "Other"}, {"host", "example.invalid"},
+    setGroups("projects", {Obj{{"group", "Servers"}, {"groupId", "servers"}, {"groupColor", "#de4254"}}});
+    projects.append(Obj{{"group", "Servers"}, {"groupId", "servers"},
+                        {"id", "other"}, {"name", "Other"}, {"host", "example.invalid"},
                         {"qtTabs", Arr{Obj{{"local", false}, {"name", "SSH 3"}},
                                        Obj{{"local", false}, {"name", "SSH 3"}}}}});
     setGroups("cards", {Obj{{"group", "First"}, {"groupId", "a"}, {"pid", first}},
@@ -137,6 +139,28 @@ inline int ui::Workspace::checkLayout() {
     activate("other");
     pump();
     auto other = terminals["other"];
+    auto status = dynamic_cast<ConnectionButton *>(side->itemWidget(side->currentItem(), 1));
+    if (!status || status->icon().isNull() || !status->isVisible())
+        return 160;
+    if (!side->viewport()->rect().contains(status->geometry()))
+        return 163;
+    if (auto shot = qEnvironmentVariable("TL_SHOT"); !shot.isEmpty()) {
+        status->setAttribute(Qt::WA_UnderMouse, true);
+        QPoint center = status->rect().center();
+        QMouseEvent move(QEvent::MouseMove, center, status->mapToGlobal(center),
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(status, &move);
+        side->grab().save(shot + ".ssh.png");
+        status->setAttribute(Qt::WA_UnderMouse, false);
+    }
+    auto pending = other->currentWidget();
+    pending->setProperty("pending", true);
+    updateStatus(other);
+    if (!status->icon().isNull())
+        return 161;
+    status->click();
+    if (pending->property("pending").toBool() || status->icon().isNull())
+        return 162;
     if (other->tabText(0) != "SSH 3" || other->tabText(1) != "SSH 1" ||
         groups->isHidden() || outer->sizes().first() != 252)
         return 84;

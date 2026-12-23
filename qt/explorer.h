@@ -160,7 +160,7 @@ class Explorer : public QWidget {
     FileBridge *service;
     Obj project;
     QSplitter *split = new QSplitter;
-    QPushButton *two = nullptr;
+    bool two = false;
     struct Pane {
         FileList *list = new FileList;
         QWidget *container = new QWidget;
@@ -169,7 +169,7 @@ class Explorer : public QWidget {
         QLineEdit *address = new QLineEdit;
         QLineEdit *filter = new QLineEdit;
         QComboBox *kind = new QComboBox;
-        QCheckBox *hidden = new QCheckBox("Скрытые");
+        QPushButton *hidden = button("Eye", "Показывать скрытые файлы и папки", [] {});
         void applyFilter() {
             const QString query = filter->text().trimmed();
             for (int i = 0; i < list->topLevelItemCount(); ++i) {
@@ -252,7 +252,13 @@ class Explorer : public QWidget {
         auto &p = panes[i];
         auto layout = new QVBoxLayout(p.container);
         layout->setContentsMargins(8, 5, 8, 0);
-        auto bar = row(layout);
+        auto controls = new QGridLayout;
+        controls->setSpacing(5);
+        controls->setColumnStretch(1, 1);
+        layout->addLayout(controls);
+        auto bar = new QHBoxLayout;
+        bar->setSpacing(5);
+        controls->addLayout(bar, 0, 0);
         p.location = button("", "Переключить расположение", [this, i] {
             auto local = !panes[i].list->local;
             location(i, local, projectFolder(local), false);
@@ -270,24 +276,23 @@ class Explorer : public QWidget {
         connect(p.address, &QLineEdit::returnPressed, this, [this, i] { load(i); });
         connect(p.address, &QWidget::customContextMenuRequested, this,
                 [this, i] { context(i, {{"path", panes[i].address->text()}, {"dir", true}}); });
-        bar->addWidget(p.address, 1);
-        bar->addWidget(button("RefreshCw", "Обновить", [this, i] { load(i); }));
-        auto filters = row(layout);
+        controls->addWidget(p.address, 0, 1);
+        controls->addWidget(button("RefreshCw", "Обновить", [this, i] { load(i); }), 0, 2);
         p.filter->setObjectName("nameFilter");
         p.filter->setPlaceholderText("Имя или расширение");
         p.filter->setClearButtonEnabled(true);
         p.filter->setMinimumWidth(45);
         p.kind->addItems({"Все типы", "Файлы", "Папки"});
-        p.hidden->setToolTip("Показывать скрытые файлы и папки");
-        p.hidden->setAccessibleName(p.hidden->toolTip());
+        p.hidden->setObjectName("showHidden");
+        p.hidden->setCheckable(true);
         p.hidden->setChecked(saved["showHidden"].toBool());
-        filters->addWidget(p.filter, 1);
-        filters->addWidget(p.kind);
-        filters->addWidget(p.hidden);
+        controls->addWidget(p.kind, 1, 0);
+        controls->addWidget(p.filter, 1, 1);
+        controls->addWidget(p.hidden, 1, 2);
         auto filter = [this, i] { panes[i].applyFilter(); };
         connect(p.filter, &QLineEdit::textChanged, this, filter);
         connect(p.kind, &QComboBox::currentIndexChanged, this, filter);
-        connect(p.hidden, &QCheckBox::toggled, this, filter);
+        connect(p.hidden, &QPushButton::toggled, this, filter);
         p.list->header()->setSortIndicator(qBound(0, saved["sortColumn"].toInt(), 4),
             saved["descending"].toBool() ? Qt::DescendingOrder : Qt::AscendingOrder);
         p.list->setSortingEnabled(true);
@@ -329,22 +334,7 @@ class Explorer : public QWidget {
     Explorer(FileBridge *bridge, Obj p, Obj saved) : service(bridge), project(p) {
         auto box = new QVBoxLayout(this);
         box->setContentsMargins(10, 0, 10, 5);
-        auto tools = row(box);
-        tools->addStretch();
-        two = button(
-            "Columns2", "Две панели",
-            [this] {
-                panes[1].container->setVisible(two->isChecked());
-                auto &right = panes[1];
-                if (two->isChecked() && !right.deferred &&
-                    (right.list->directory.isEmpty() || right.address->text() == right.list->directory))
-                    load(1);
-            },
-            "Две панели");
-        two->setObjectName("dualPane");
-        two->setCheckable(true);
-        two->setChecked(saved["two"].toBool(!str(project, "host").isEmpty()));
-        tools->addWidget(two);
+        two = saved["two"].toBool(!str(project, "host").isEmpty());
         split->setChildrenCollapsible(false);
         split->setHandleWidth(3);
         auto panels = saved["panels"].toArray();
@@ -354,11 +344,20 @@ class Explorer : public QWidget {
         int first = qBound(1, qRound(1000 * saved["ratio"].toDouble(0.5)), 999);
         split->setSizes({first, 1000 - first});
         split->restoreState(QByteArray::fromBase64(str(saved, "split").toLatin1()));
-        panes[1].container->setVisible(two->isChecked());
+        panes[1].container->setVisible(two);
+    }
+    bool dualPane() const { return two; }
+    void togglePanels() {
+        two = !two;
+        auto &right = panes[1];
+        right.container->setVisible(two);
+        if (two && !right.deferred &&
+            (right.list->directory.isEmpty() || right.address->text() == right.list->directory))
+            load(1);
     }
     void openDirectory(int i, bool local, QString path) {
-        if (i == 1 && !two->isChecked()) {
-            two->setChecked(true);
+        if (i == 1 && !two) {
+            two = true;
             panes[1].container->show();
         }
         location(i, local, path, false);
@@ -370,7 +369,7 @@ class Explorer : public QWidget {
             panels.append(Obj{{"local", p.list->local}, {"folder", p.folder()}, {"showHidden", p.hidden->isChecked()},
                               {"sortColumn", p.list->sortColumn()},
                               {"descending", p.list->header()->sortIndicatorOrder() == Qt::DescendingOrder}});
-        return {{"two", two->isChecked()},
+        return {{"two", two},
                 {"panels", panels},
                 {"split", QString::fromLatin1(split->saveState().toBase64())}};
     }
@@ -380,11 +379,11 @@ class Explorer : public QWidget {
         started = true;
         if (!panes[0].deferred)
             load(0);
-        if (two->isChecked() && !panes[1].deferred)
+        if (two && !panes[1].deferred)
             load(1);
     }
     void refresh() {
-        for (int i = 0; i < (two->isChecked() ? 2 : 1); i++) {
+        for (int i = 0; i < (two ? 2 : 1); i++) {
             auto &p = panes[i];
             if (!p.deferred && !p.list->directory.isEmpty() && p.address->text() == p.list->directory)
                 load(i);

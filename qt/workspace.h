@@ -278,6 +278,13 @@ class Workspace : public QWidget {
     QStackedWidget *sessions = new QStackedWidget;
     QHash<QString, QTabWidget *> terminals;
     QLabel *heading = label("", "heading"), *address = label("", "muted");
+    QPushButton *dualButton = nullptr;
+    QWidget *contextBar = new QWidget, *infoDivider = new QWidget;
+    void updateDivider() {
+        bool near = heading->sizeHint().width() + 24 >= heading->width() ||
+                    address->sizeHint().width() + 24 >= address->width();
+        infoDivider->setStyleSheet(near ? "background:rgba(181,189,204,55)" : "background:transparent");
+    }
     QPushButton *plug = nullptr, *toggleGroups = nullptr;
     QButtonGroup *filters = new QButtonGroup(this);
     int columns = 0;
@@ -439,6 +446,8 @@ class Workspace : public QWidget {
         mode = value;
         tabs->setProperty("terminalMode", mode);
         const bool collapsed = mode == "small";
+        auto collapse = tabs->cornerWidget()->findChild<QPushButton *>("collapseTerminal");
+        collapse->setIcon(icon(collapsed ? "PanelBottomOpen" : "PanelBottomClose"));
         // Hide the actual pages before reducing the pane so the PTY keeps its grid.
         auto stack = tabs->currentWidget() ? tabs->currentWidget()->parentWidget() : nullptr;
         if (collapsed && stack)
@@ -524,18 +533,51 @@ class Workspace : public QWidget {
                     : "Не удалось вставить пароль. Проверьте вкладку и повторите попытку.");
         });
     }
-    void connectionStatus(QTreeWidgetItem *item, QTabWidget *tabs) {
-        bool online = false;
+    // Prefer a connecting session, then a live one, then an idle SSH tab.
+    static int sshTarget(QTabWidget *tabs) {
+        int best = -1, priority = 0;
         for (int i = 0; tabs && i < tabs->count(); ++i) {
             auto page = static_cast<QStackedWidget *>(tabs->widget(i));
+            auto local = page->property("local");
+            if (!local.isValid() || local.toBool())
+                continue;
             auto term = dynamic_cast<Terminal *>(page->currentWidget());
-            if (term && term->connected.isValid() && !term->property("closed").toBool()) {
-                online = true;
-                break;
+            int rank = term && !term->property("closed").toBool()
+                           ? (term->connected.isValid() ? 3 : 4)
+                           : (page->property("pending").toBool() ? 2 : 1);
+            if (rank > priority || (rank == priority && i == tabs->currentIndex())) {
+                best = i;
+                priority = rank;
             }
         }
-        item->setIcon(1, icon("Plug", online ? "#36bc85" : "#9499a3"));
-        item->setToolTip(1, online ? "Подключён" : "Не подключён");
+        return best;
+    }
+    void connectionStatus(QTreeWidgetItem *item, QTabWidget *tabs) {
+        auto control = static_cast<ConnectionButton *>(side->itemWidget(item, 1));
+        if (!control) {
+            control = new ConnectionButton;
+            auto key = item->data(0, Qt::UserRole + 1).toString();
+            connect(control, &QPushButton::clicked, this, [this, key] {
+                if (active != key)
+                    activate(key, false, false);
+                auto tabs = terminals.value(key);
+                if (!tabs)
+                    return;
+                int index = sshTarget(tabs);
+                if (index < 0)
+                    addTab(tabs);
+                else
+                    tabs->setCurrentIndex(index);
+                plug->click();
+            });
+            side->setItemWidget(item, 1, control);
+        }
+        int index = sshTarget(tabs);
+        auto page = index < 0 ? nullptr : static_cast<QStackedWidget *>(tabs->widget(index));
+        auto term = page ? dynamic_cast<Terminal *>(page->currentWidget()) : nullptr;
+        bool live = term && !term->property("closed").toBool();
+        control->status(live && term->connected.isValid(),
+                        (live && !term->connected.isValid()) || (page && page->property("pending").toBool()));
     }
     void updateStatus(QTabWidget *tabs) {
         if (!tabs->property("remote").toBool())
@@ -807,13 +849,17 @@ class Workspace : public QWidget {
                 if (mode == "full")
                     layoutMode("");
                 showFiles(true);
-                explorers.value(active)->openDirectory(i, local, path.isEmpty() ? "~" : path);
+                auto explorer = explorers.value(active);
+                explorer->openDirectory(i, local, path.isEmpty() ? "~" : path);
+                dualButton->setChecked(explorer->dualPane());
             });
             open->setObjectName(i ? "openRight" : "openLeft");
             r->addWidget(open);
         }
-        r->addWidget(button("PanelBottomClose", "Свернуть или восстановить терминал",
-                            [this] { layoutMode(mode == "small" ? "" : "small"); }));
+        auto collapse = button("PanelBottomClose", "Свернуть или восстановить терминал",
+                            [this] { layoutMode(mode == "small" ? "" : "small"); });
+        collapse->setObjectName("collapseTerminal");
+        r->addWidget(collapse);
         r->addWidget(button("Maximize2", "Развернуть или восстановить терминал",
                             [this] { layoutMode(mode == "full" ? "" : "full"); }));
         tabs->setCornerWidget(tools);
@@ -924,7 +970,7 @@ class Workspace : public QWidget {
         }
         return onlyLocal ? tabs->count() : target;
     }
-    void activate(QString key, bool enabled = false) {
+    void activate(QString key, bool enabled = false, bool autoConnect = true) {
         if (find(projects, key).isEmpty())
             return;
         bool entering = key != active || !terminals.contains(key);
@@ -937,6 +983,7 @@ class Workspace : public QWidget {
         heading->setText(str(p, "name"));
         address->setText((str(p, "host").isEmpty() ? "Локальный" : str(p, "host")) + " · " +
                          str(p, "folder"));
+        updateDivider();
         auto t = terminals.value(active);
         if (!t) {
             t = makeTabs();
@@ -974,7 +1021,7 @@ class Workspace : public QWidget {
         refresh();
         layoutMode(t->property("terminalMode").toString(), true);
         launch(t, t->currentIndex());
-        if ((entering || enabled) && p["autoConnect"].toBool() && !str(p, "host").isEmpty()) {
+        if (autoConnect && (entering || enabled) && p["autoConnect"].toBool() && !str(p, "host").isEmpty()) {
             int index = autoTarget(t);
             if (index == t->count())
                 addTab(t, {}, {}, false, false);
@@ -1446,6 +1493,8 @@ class Workspace : public QWidget {
             auto color = tint({}, str(g, "groupColor"));
             node->setIcon(0, icon(!project && pid.isEmpty() ? "Globe" : "Folder", color));
             node->setForeground(0, QColor(color));
+            if (project)
+                node->setData(0, Qt::UserRole + 3, QColor(color));
         }
         for (auto v : list) {
             auto g = v.toObject();
@@ -1470,7 +1519,13 @@ class Workspace : public QWidget {
                 parent->insertChild(positions[parent]++, item);
                 item->setData(0, Qt::UserRole + 1, str(p, "id"));
                 item->setToolTip(0, tip(str(p, "name"), "project:" + str(p, "id")));
-                item->setIcon(0, icon(str(p, "host").isEmpty() ? "Monitor" : "Server"));
+                auto color = parent->data(0, Qt::UserRole + 3).value<QColor>();
+                if (color.isValid()) {
+                    item->setData(0, Qt::UserRole + 3, color);
+                    item->setForeground(0, color);
+                }
+                item->setIcon(0, icon(str(p, "host").isEmpty() ? "Monitor" : "Server",
+                                      color.isValid() ? color.name() : "#b5bdcc"));
                 if (!str(p, "host").isEmpty())
                     connectionStatus(item, terminals.value(str(p, "id")));
                 if (str(p, "id") == active)
@@ -1500,7 +1555,11 @@ class Workspace : public QWidget {
         view->setColumnCount(2);
         view->header()->setStretchLastSection(false);
         view->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-        view->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        if (view == side) {
+            view->header()->setSectionResizeMode(1, QHeaderView::Fixed);
+            view->setColumnWidth(1, 36);
+        } else
+            view->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         view->header()->setMinimumSectionSize(18);
         view->setHeaderHidden(true);
         view->setIndentation(12);
@@ -1795,6 +1854,11 @@ class Workspace : public QWidget {
     int cardInset() const { return groups->isHidden() ? 0 : 12; }
     int columnCount() const { return qMax(1, (scroll->viewport()->width() - cardInset() + 13) / 315); }
     bool eventFilter(QObject *obj, QEvent *e) override {
+        if (obj == heading || obj == address) {
+            if (e->type() == QEvent::Resize)
+                updateDivider();
+            return false;
+        }
         if (obj != scroll->viewport() && dragEvent(obj, e))
             return true;
         if (obj == scroll->viewport() && e->type() == QEvent::Resize && columns != columnCount())
@@ -1926,7 +1990,7 @@ class Workspace : public QWidget {
         brand->addWidget(rocket);
         brand->addSpacing(4);
         brand->addWidget(label("t-launcher", "heading"), 1);
-        brand->addWidget(button("Settings", "Настройки приложения", [this] { preferences(); }));
+        brand->addWidget(button("Sliders", "Настройки приложения", [this] { preferences(); }));
         leftBox->addSpacing(16);
         auto projectsBar = row(leftBox);
         projectsBar->addSpacing(9);
@@ -1954,6 +2018,32 @@ class Workspace : public QWidget {
             info->addWidget(line);
         }
         header->addLayout(info, 1);
+        auto context = new QHBoxLayout(contextBar);
+        context->setContentsMargins(0, 0, 0, 0);
+        context->setSpacing(5);
+        auto endDivider = new QWidget;
+        for (auto line : {infoDivider, endDivider})
+            line->setFixedSize(1, 21);
+        endDivider->setStyleSheet("background:rgba(181,189,204,55)");
+        context->addWidget(infoDivider);
+        dualButton = button("Columns2", "Две панели", [this] {
+            if (auto explorer = explorers.value(active))
+                explorer->togglePanels();
+        });
+        dualButton->setObjectName("dualPane");
+        dualButton->setCheckable(true);
+        context->addWidget(dualButton);
+        context->addWidget(endDivider);
+        header->addWidget(contextBar);
+        contextBar->hide();
+        heading->installEventFilter(this);
+        address->installEventFilter(this);
+        connect(pages, &QStackedWidget::currentChanged, this, [this] {
+            auto explorer = dynamic_cast<Explorer *>(pages->currentWidget());
+            contextBar->setVisible(explorer != nullptr);
+            if (explorer)
+                dualButton->setChecked(explorer->dualPane());
+        });
         plug = button(
             "Plug", "Подключиться",
             [this] {
@@ -2045,10 +2135,7 @@ class Workspace : public QWidget {
         tools->addWidget(search);
         tools->addWidget(button("FolderPlus", "Новая группа команд",
                                 [this] { edit("cards", {}, selected, true); }));
-        auto add =
-            button("", "Новая команда", [this] { edit("cards", {}, selected); }, "＋ Команда");
-        add->setObjectName("primary");
-        tools->addWidget(add);
+        tools->addWidget(button("Plus", "Новая команда", [this] { edit("cards", {}, selected); }));
         auto filter = row(commands);
         for (QString text : {"Проект", "Общие"}) {
             auto btn = button("", text, [this] {
@@ -2382,7 +2469,7 @@ class Workspace : public QWidget {
         auto browser = explorers[active];
         if (browser->view()["two"].toBool())
             return 36;
-        browser->findChild<QPushButton *>("dualPane")->click();
+        dualButton->click();
         if (!browser->view()["two"].toBool())
             return 37;
         browser->load(1, root + "/right");

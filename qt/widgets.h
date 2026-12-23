@@ -125,11 +125,66 @@ inline QWidget *colorPicker(QString &choice) {
     return field;
 }
 
+class ConnectionButton : public QPushButton {
+    QTimer spinner;
+    int angle = 0;
+    void paintEvent(QPaintEvent *event) override {
+        QPushButton::paintEvent(event);
+        if (!spinner.isActive())
+            return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(accent), 2, Qt::SolidLine, Qt::RoundCap));
+        painter.translate(rect().center());
+        painter.drawArc(QRectF(-6, -6, 12, 12), angle * 16, 260 * 16);
+    }
+  public:
+    ConnectionButton() {
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::NoFocus);
+        setIconSize({17, 17});
+        setStyleSheet("QPushButton {padding:0; margin:0 2px;} QPushButton:hover {background:rgba(181,189,204,45)}");
+        connect(&spinner, &QTimer::timeout, this, [this] {
+            angle = (angle + 342) % 360;
+            update();
+        });
+    }
+    void status(bool online, bool connecting) {
+        if (connecting)
+            spinner.start(50);
+        else
+            spinner.stop();
+        setIcon(connecting ? QIcon() : ui::icon("Plug", online ? "#36bc85" : "#555b68"));
+        setToolTip(connecting ? "Подключение… Нажмите для отмены" :
+                   online ? "Отключить SSH-сеанс" : "Подключиться по SSH");
+        setAccessibleName(toolTip());
+        update();
+    }
+};
+class NavigationDelegate : public QStyledItemDelegate {
+  public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void updateEditorGeometry(QWidget *editor, const QStyleOptionViewItem &option,
+                              const QModelIndex &index) const override {
+        QStyledItemDelegate::updateEditorGeometry(editor, option, index);
+        if (dynamic_cast<ConnectionButton *>(editor))
+            editor->setGeometry(editor->geometry().adjusted(0, -3, 0, 3).intersected(option.rect));
+    }
+    void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        auto style = option;
+        // NavigationTree paints selection itself. Keep the group's foreground color.
+        if (index.data(Qt::UserRole + 3).isValid())
+            style.state &= ~QStyle::State_Selected;
+        QStyledItemDelegate::paint(p, style, index);
+    }
+};
 class NavigationTree : public QTreeWidget {
     QPersistentModelIndex hovered;
     void paintStrip(QPainter *p, QRect rect, const QModelIndex &index) const {
         if (selectionModel()->isSelected(index)) {
-            QColor fill(accent);
+            auto fill = index.data(Qt::UserRole + 3).value<QColor>();
+            if (!fill.isValid())
+                fill = QColor(accent);
             fill.setAlpha(48);
             p->fillRect(rect, QColor("#12141a"));
             p->fillRect(rect, fill);
@@ -169,6 +224,7 @@ class NavigationTree : public QTreeWidget {
   public:
     NavigationTree() {
         setObjectName("navigation");
+        setItemDelegate(new NavigationDelegate(this));
         setMouseTracking(true);
         setSelectionBehavior(QAbstractItemView::SelectRows);
     }

@@ -12,10 +12,12 @@ inline int ui::Workspace::checkTransferView() {
     showFiles(true);
     auto browser = explorers[active];
     auto split = browser->findChild<QSplitter *>();
-    if (!split || browser->view()["two"].toBool() || !split->widget(1)->isHidden())
+    if (contextBar->isHidden() || dualButton->isChecked() || !split || browser->view()["two"].toBool() || !split->widget(1)->isHidden())
         return 101;
-    browser->findChild<QPushButton *>("dualPane")->click();
+    dualButton->click();
     showFiles(false);
+    if (!contextBar->isHidden())
+        return 151;
     showFiles(true);
     if (split->widget(1)->isHidden() || !browser->view()["two"].toBool())
         return 102;
@@ -35,7 +37,7 @@ inline int ui::Workspace::checkTransferView() {
     };
     auto panel = split->widget(0);
     auto files = panel->findChild<QTreeWidget *>();
-    auto hidden = panel->findChild<QCheckBox *>();
+    auto hidden = panel->findChild<QPushButton *>("showHidden");
     auto kind = panel->findChild<QComboBox *>();
     auto filter = panel->findChild<QLineEdit *>("nameFilter");
     if (!files || !hidden || !kind || !filter ||
@@ -52,7 +54,7 @@ inline int ui::Workspace::checkTransferView() {
         (info.birthTime().isValid() && rows.first()->text(4) != info.birthTime().toString("dd.MM.yyyy HH:mm")))
         return 139;
     if (auto capture = qEnvironmentVariable("TL_SHOT"); !capture.isEmpty()) {
-        auto toggle = browser->findChild<QPushButton *>("dualPane");
+        auto toggle = dualButton;
         QApplication::processEvents();
         browser->grab().save(capture + ".both.png");
         toggle->click();
@@ -88,7 +90,7 @@ inline int ui::Workspace::checkTransferView() {
         return 116;
     hidden->setChecked(true);
     kind->setCurrentIndex(1);
-    if (dot->isHidden() || !folder->isHidden() || split->widget(1)->findChild<QCheckBox *>()->isChecked())
+    if (dot->isHidden() || !folder->isHidden() || split->widget(1)->findChild<QPushButton *>("showHidden")->isChecked())
         return 117;
     kind->setCurrentIndex(2);
     if (!dot->isHidden() || folder->isHidden())
@@ -178,7 +180,7 @@ inline int ui::Workspace::checkTransferView() {
     auto settings = saved->view()["panels"].toArray().first().toObject();
     if (settings["sortColumn"] != 4 || !settings["descending"].toBool())
         return 136;
-    saved->findChild<QPushButton *>("dualPane")->click();
+    restored.dualButton->click();
     restored.remember();
     auto view = restored.current()["qtExplorer"].toObject();
     Explorer single(restored.service, restored.current(), view);
