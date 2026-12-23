@@ -1,6 +1,10 @@
 #pragma once
 #include "widgets.h"
 #include <QtNetwork>
+#ifdef Q_OS_LINUX
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#endif
 
 namespace ui {
 struct Release {
@@ -39,6 +43,38 @@ inline bool downloadSite(const QUrl &url) {
                .contains(url.host());
 }
 
+// /proc/locks identifies files by hexadecimal device numbers and decimal inode.
+inline bool hasPackageLock(const QByteArray &locks, quint64 deviceMajor, quint64 deviceMinor,
+                           quint64 inode) {
+    for (const auto &line : locks.split('\n')) {
+        auto fields = line.simplified().split(' ');
+        if (fields.size() < 6 || fields[3] != "WRITE")
+            continue;
+        auto file = fields[5].split(':');
+        if (file.size() == 3 && file[0].toULongLong(nullptr, 16) == deviceMajor &&
+            file[1].toULongLong(nullptr, 16) == deviceMinor && file[2].toULongLong() == inode)
+            return true;
+    }
+    return false;
+}
+
+#ifdef Q_OS_LINUX
+inline bool packageManagerBusy() {
+    // The lock files can exist even when idle. Only observe active locks.
+    QFile source("/proc/locks");
+    if (!source.open(QIODevice::ReadOnly))
+        return false;
+    auto locks = source.readAll();
+    for (auto path : {"/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"}) {
+        struct stat info {};
+        if (::stat(path, &info) == 0 &&
+            hasPackageLock(locks, major(info.st_dev), minor(info.st_dev), info.st_ino))
+            return true;
+    }
+    return false;
+}
+#endif
+
 // Only downloaded bytes are staged. Installer code always comes from the installed build.
 class Installer : public QDialog {
     Release release;
@@ -70,7 +106,12 @@ class Installer : public QDialog {
         if (transfer)
             transfer->abort();
         progress->hide();
-        status->setText(reason);
+        auto message = new QPlainTextEdit(reason, this);
+        message->setReadOnly(true);
+        message->setMinimumHeight(140);
+        status->hide();
+        static_cast<QVBoxLayout *>(layout())->insertWidget(0, message);
+        adjustSize();
         cancel->setEnabled(true);
         cancel->setText("Закрыть");
     }
@@ -87,8 +128,17 @@ class Installer : public QDialog {
                     if (finished)
                         return;
                     if (code || state != QProcess::NormalExit) {
-                        fail("Установка не завершена. " +
-                             QString::fromLocal8Bit(process.readAllStandardError()).right(450));
+                        auto error = QString::fromLocal8Bit(process.readAllStandardError()).trimmed();
+#ifdef Q_OS_LINUX
+                        if (process.program() == "/usr/bin/pkexec" && code == 2 &&
+                            (packageManagerBusy() || error.contains("lock-frontend") ||
+                             error.contains("packagekitd"))) {
+                            fail("Менеджер пакетов занят. Дождитесь окончания системного обновления "
+                                 "и снова нажмите «Установить».\n\n" + error);
+                            return;
+                        }
+#endif
+                        fail("Установка не завершена.\n" + error);
                         return;
                     }
                     auto output = process.readAllStandardOutput();
@@ -143,6 +193,30 @@ class Installer : public QDialog {
         finished = true;
         accept();
     }
+#ifdef Q_OS_LINUX
+    void installDeb(int remaining = 120) {
+        if (finished)
+            return;
+        if (packageManagerBusy()) {
+            if (remaining <= 0) {
+                fail("Менеджер пакетов всё ещё занят. Дождитесь окончания системного обновления "
+                     "и снова нажмите «Установить».");
+                return;
+            }
+            installing = false;
+            cancel->setEnabled(true);
+            status->setText(QString("Ждём освобождения менеджера пакетов… Осталось до %1 с.").arg(remaining));
+            adjustSize();
+            QTimer::singleShot(2000, this, [this, remaining] { installDeb(remaining - 2); });
+            return;
+        }
+        installing = true;
+        cancel->setEnabled(false);
+        status->setText("Подтвердите установку пакета в системном окне.");
+        run("/usr/bin/pkexec", {"/usr/bin/dpkg", "--install", archive.fileName()},
+            [this](QByteArray) { restart(); });
+    }
+#endif
     void prepare() {
         installing = true;
         cancel->setEnabled(false);
@@ -159,9 +233,7 @@ class Installer : public QDialog {
                     fail("Пакет не соответствует версии или платформе.");
                     return;
                 }
-                status->setText("Подтвердите установку пакета в системном окне.");
-                run("/usr/bin/pkexec", {"/usr/bin/dpkg", "--install", archive.fileName()},
-                    [this](QByteArray) { restart(); });
+                installDeb();
             });
 #else
         configure(process, "prepare");

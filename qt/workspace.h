@@ -2290,6 +2290,11 @@ class Workspace : public QWidget {
         auto digest=QCryptographicHash::hash("abc",QCryptographicHash::Sha256);
         if(!package.verified(3,digest)||package.verified(4,digest)||package.verified(3,QByteArray(32,0))||
            downloadSite(QUrl("https://github.com.invalid/test"))||downloadSite(QUrl("http://github.com/test")))return 34;
+        const QByteArray locks = "1: POSIX  ADVISORY  WRITE 77610 08:0a:12345 0 EOF\n"
+                                 "2: -> POSIX ADVISORY WRITE 99 08:0a:999 0 EOF\n";
+        if (!hasPackageLock(locks, 8, 10, 12345) || hasPackageLock(locks, 8, 10, 999) ||
+            hasPackageLock(locks, 8, 11, 12345) || hasPackageLock({}, 8, 10, 12345))
+            return 164;
         const auto fileName = package.package.fileName();
         const auto line = digest.toHex() + "  " + fileName.toUtf8() + "\n";
         if (packageHash(line, fileName) != digest || !packageHash(line + line, fileName).isEmpty() ||
