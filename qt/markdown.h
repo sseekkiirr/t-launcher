@@ -1,8 +1,25 @@
 #pragma once
 #include <QtWidgets>
+#include "themes.h"
 
 namespace ui {
-class MarkdownView : public QTextEdit {
+class MarkdownView : public QTextBrowser {
+    QList<ExtraSelection> links;
+
+    void highlightLinks(const QUrl &hovered = {}) {
+        for (auto &link : links) {
+            link.format.setForeground(QColor(accent));
+            link.format.setFontUnderline(!hovered.isEmpty() && QUrl(link.format.anchorHref()) == hovered);
+        }
+        setExtraSelections(links);
+    }
+
+    void changeEvent(QEvent *event) override {
+        QTextBrowser::changeEvent(event);
+        if (event->type() == QEvent::StyleChange)
+            highlightLinks();
+    }
+
     // Descriptions can be imported. Never fetch embedded images from disk or the network.
     QVariant loadResource(int, const QUrl &) override { return {}; }
     // Qt collapses soft breaks and empty paragraphs. Prepare only the display copy.
@@ -33,13 +50,29 @@ class MarkdownView : public QTextEdit {
     }
 
   public:
+    static bool webLink(const QUrl &url) {
+        return url.isValid() && !url.host().isEmpty() &&
+               (url.scheme() == "https" || url.scheme() == "http");
+    }
+
     MarkdownView() {
-        setReadOnly(true);
+        setOpenLinks(false);
+        connect(this, &QTextBrowser::anchorClicked, this, [](const QUrl &url) {
+            if (webLink(url))
+                QDesktopServices::openUrl(url);
+        });
+        connect(this, &QTextBrowser::highlighted, this, [this](const QUrl &url) {
+            highlightLinks(url);
+            viewport()->setToolTip(webLink(url) ? url.toDisplayString().toHtmlEscaped() : QString());
+        });
         setObjectName("markdownView");
     }
     void renderText(const QString &source) {
         auto scroll = verticalScrollBar()->value();
         auto doc = document();
+        viewport()->setToolTip({});
+        links.clear();
+        setExtraSelections({});
         doc->setLayoutEnabled(false);
         auto features = QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub);
         doc->setMarkdown(displaySource(source), features | QTextDocument::MarkdownNoHTML);
@@ -70,7 +103,20 @@ class MarkdownView : public QTextEdit {
                 format.setBottomMargin(2);
             }
             cursor.setBlockFormat(format);
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                auto fragment = it.fragment();
+                auto href = fragment.charFormat().anchorHref();
+                if (href.isEmpty() || !webLink(QUrl(href)))
+                    continue;
+                ExtraSelection link;
+                link.cursor = QTextCursor(doc);
+                link.cursor.setPosition(fragment.position());
+                link.cursor.setPosition(fragment.position() + fragment.length(), QTextCursor::KeepAnchor);
+                link.format.setAnchorHref(href);
+                links.append(link);
+            }
         }
+        highlightLinks();
         doc->setLayoutEnabled(true);
         verticalScrollBar()->setValue(scroll);
     }

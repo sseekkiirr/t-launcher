@@ -81,6 +81,26 @@ inline int ui::Workspace::checkLayout() {
         choices->setActiveAction(items.first());
         choices->grab().save(shot);
     }
+    bool buttonsFit = false;
+    QTimer::singleShot(0, this, [&] {
+        auto dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto actions = dialog->findChildren<QPushButton *>();
+        for (auto action : actions)
+            action->show();
+        dialog->layout()->activate();
+        pump();
+        buttonsFit = actions.size() == 4;
+        for (auto action : actions)
+            buttonsFit &= action->width() >= action->fontMetrics().horizontalAdvance(action->text()) + 30;
+        if (auto shot = qEnvironmentVariable("TL_ABOUT_SHOT"); !shot.isEmpty())
+            dialog->grab().save(shot);
+        dialog->reject();
+    });
+    about(this);
+    if (!buttonsFit)
+        return 167;
     descriptionButton->click();
     auto description = pages->currentWidget();
     description->findChild<QPushButton *>("addDescription")->click();
@@ -122,6 +142,25 @@ inline int ui::Workspace::checkLayout() {
         !checkDivider("a\n\nb", 2, "a\n***\nb") ||
         !checkDivider("a\n\n\n\nb", 3, "a\n\n***\n\nb"))
         return 166;
+    editor->setPlainText("[Документация](https://example.org/docs) и https://example.org/test");
+    auto browser = description->findChild<QTextBrowser *>("markdownView");
+    if (!browser || browser->openLinks() || browser->extraSelections().size() != 2 ||
+        MarkdownView::webLink(QUrl("file:///example")) || MarkdownView::webLink(QUrl("ssh://example.org")))
+        return 168;
+    pump();
+    const auto firstLink = browser->extraSelections().first();
+    auto point = browser->cursorRect(browser->document()->find("Доку")).center();
+    if (browser->anchorAt(point) != "https://example.org/docs" ||
+        browser->extraSelections().last().format.anchorHref() != "https://example.org/test")
+        return 169;
+    QMouseEvent hover(QEvent::MouseMove, point, browser->viewport()->mapToGlobal(point),
+                      Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(browser->viewport(), &hover);
+    if (!browser->extraSelections().first().format.fontUnderline() ||
+        browser->viewport()->toolTip() != firstLink.format.anchorHref())
+        return 170;
+    if (auto shot = qEnvironmentVariable("TL_LINK_SHOT"); !shot.isEmpty())
+        browser->grab().save(shot);
     const QString breaks = "\none\ntwo\n\nthree\n\n\nfour\n";
     editor->setPlainText(breaks);
     if (preview->toPlainText() != breaks) {

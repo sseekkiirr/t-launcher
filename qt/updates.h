@@ -157,12 +157,21 @@ inline QString macInstallProblem(const QString &target) {
 }
 #endif
 
+inline void fitUpdateButton(QPushButton *action) {
+    // Measure after parenting so the bold dialog font is active. QSS adds padding and borders.
+    action->ensurePolished();
+    const int textWidth = action->fontMetrics().horizontalAdvance(action->text());
+    action->setStyleSheet(QString("QPushButton { min-width:%1px; }").arg(qMax(68, textWidth + 4)));
+    action->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+}
+
 inline bool confirmUpdate(QWidget *parent, const QString &question) {
     QMessageBox box(QMessageBox::NoIcon, "Обновление", question, QMessageBox::NoButton, parent);
     box.setTextFormat(Qt::PlainText);
     auto cancel = box.addButton("Отмена", QMessageBox::RejectRole);
     auto install = box.addButton("Установить и перезапустить", QMessageBox::AcceptRole);
     install->setObjectName("primary");
+    fitUpdateButton(install);
     box.setDefaultButton(cancel);
     box.setEscapeButton(cancel);
     box.exec();
@@ -210,6 +219,8 @@ inline void aboutQtBuild(QWidget *parent, bool automatic, std::function<void(boo
     controls->addStretch();
     for (auto action : {update, link, close})
         action->setProperty("tone", "neutral");
+    for (auto action : {update, install, link, close})
+        fitUpdateButton(action);
     QObject::connect(link, &QPushButton::clicked, &dialog,
                      [=] { QDesktopServices::openUrl(link->property("release").toUrl()); });
     QObject::connect(install, &QPushButton::clicked, &dialog, [&] {
