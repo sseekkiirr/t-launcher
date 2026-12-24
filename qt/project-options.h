@@ -66,16 +66,20 @@ struct ProjectOptions {
         host->setPlaceholderText("user@host или псевдоним SSH");
         port->setPlaceholderText("Из настроек SSH");
         key->setPlaceholderText("Автоматически");
+        auto directoryOptions = QFileDialog::Options(QFileDialog::ShowDirsOnly);
+#ifdef Q_OS_LINUX
+        directoryOptions |= QFileDialog::DontUseNativeDialog;
+#endif
         auto browse = folder->addAction(icon("Folder"), QLineEdit::TrailingPosition);
         QObject::connect(browse, &QAction::triggered, owner, [=] {
-            auto dir = QFileDialog::getExistingDirectory(owner, "Рабочая папка", folder->text());
+            auto dir = QFileDialog::getExistingDirectory(owner, "Рабочая папка", folder->text(), directoryOptions);
             if (!dir.isEmpty())
                 folder->setText(dir);
         });
         localFolder = new QLineEdit(item["localFolder"].toString("~"));
         auto choose = localFolder->addAction(icon("Folder"), QLineEdit::TrailingPosition);
         QObject::connect(choose, &QAction::triggered, owner, [=] {
-            auto dir = QFileDialog::getExistingDirectory(owner, "Локальная папка", localFolder->text());
+            auto dir = QFileDialog::getExistingDirectory(owner, "Локальная папка", localFolder->text(), directoryOptions);
             if (!dir.isEmpty())
                 localFolder->setText(dir);
         });

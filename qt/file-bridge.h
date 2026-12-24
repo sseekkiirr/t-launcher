@@ -47,6 +47,7 @@ class FileBridge : public QObject {
         auto skip = box->addButton("Пропустить", QMessageBox::RejectRole);
         auto replace = box->addButton("Заменить", QMessageBox::DestructiveRole);
         auto cancel = box->addButton("Отменить копирование", QMessageBox::ActionRole);
+        cancel->setProperty("cancelAction", true);
         box->setDefaultButton(skip);
         box->setEscapeButton(skip);
         if (data.contains("checkboxLabel"))

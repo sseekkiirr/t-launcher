@@ -309,7 +309,8 @@ class Installer : public QDialog {
         status->setWordWrap(true);
         box->addWidget(status);
         box->addWidget(progress);
-        box->addWidget(cancel);
+        cancel->setProperty("tone", "neutral");
+        box->addWidget(cancel, 0, Qt::AlignHCenter);
         connect(cancel, &QPushButton::clicked, this, &Installer::reject);
         status->setText("Загружаем версию " + release.version + " · " +
                         QLocale().formattedDataSize(release.bytes));

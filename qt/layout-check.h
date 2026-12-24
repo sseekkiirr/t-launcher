@@ -41,16 +41,73 @@ inline int ui::Workspace::checkLayout() {
         if (!view["panels"].toArray().at(i)["local"].toBool() || (i && !view["two"].toBool()))
             return 150;
     }
+    QMessageBox question(QMessageBox::Question, "SSH", "Закрыть SSH-сеанс в этой вкладке?",
+                          QMessageBox::Yes | QMessageBox::No, this);
+    question.show();
+    pump();
+    auto buttons = question.findChild<QDialogButtonBox *>();
+    if (auto shot = qEnvironmentVariable("TL_DIALOG_SCREENSHOT"); !shot.isEmpty())
+        question.grab().save(shot);
+    if (question.icon() != QMessageBox::NoIcon || !buttons || !buttons->centerButtons() ||
+        question.button(QMessageBox::Yes)->x() >= question.button(QMessageBox::No)->x() ||
+        question.button(QMessageBox::Yes)->property("tone") != "positive" ||
+        question.button(QMessageBox::No)->property("tone") != "negative")
+        return 156;
+    question.close();
+    QMenu menu(this);
+    menu.setObjectName("fileMenu");
+    QTemporaryDir sample;
+    QFile source(sample.filePath("example.php"));
+    if (!sample.isValid() || !source.open(QIODevice::WriteOnly))
+        return 161;
+    source.close();
+    openWith(menu, source.fileName());
+    menu.addAction(icon("Trash2", "#ff99bd"), "Удалить");
+    auto choices = menu.actions().first()->menu();
+    choices->aboutToShow();
+    if (choices->actions().size() < 3 || choices->actions().last()->text() != "Другое приложение…")
+        return 157;
+    auto items = choices->actions();
+    if (!items[1]->isSeparator() || !items[items.size() - 2]->isSeparator())
+        return 159;
+    for (auto action : items)
+        if (!action->isSeparator() && (!action->isIconVisibleInMenu() || action->icon().isNull()))
+            return 160;
+    if (auto shot = qEnvironmentVariable("TL_MENU_SCREENSHOT"); !shot.isEmpty()) {
+        menu.resize(menu.sizeHint());
+        menu.setActiveAction(menu.actions().first());
+        menu.grab().save(shot + ".parent.png");
+        choices->resize(choices->sizeHint());
+        choices->setActiveAction(items.first());
+        choices->grab().save(shot);
+    }
     descriptionButton->click();
     auto description = pages->currentWidget();
     description->findChild<QPushButton *>("addDescription")->click();
     auto editor = description->findChild<QPlainTextEdit *>();
     if (editor->isReadOnly())
         return 151;
+    auto preview = description->findChild<QTextEdit *>("markdownView");
+    auto toolbar = description->findChild<QToolBar *>("markdownTools");
+    editor->setPlainText("one");
+    editor->selectAll();
+    toolbar->actions().first()->trigger();
+    if (editor->toPlainText() != "**one**" || !preview->isVisible() ||
+        preview->toPlainText() != "one" || preview->document()->begin().begin().fragment().charFormat().fontWeight() < QFont::Bold)
+        return 153;
+    pump();
+    if (editor->width() < 60 || preview->width() < 60)
+        return 158;
     editor->setPlainText("one\ntwo");
     description->findChild<QPushButton *>("saveDescription")->click();
     if (!editor->isReadOnly() || str(current(), "description") != "one\ntwo")
         return 152;
+    if (editor->isVisible() || !preview->isVisible() || toolbar->isVisible())
+        return 154;
+    if (fileSymbol("a.PDF").cacheKey() != fileSymbol("b.pdf").cacheKey() ||
+        fileSymbol("a.PDF").cacheKey() == fileSymbol("a.unknown").cacheKey() ||
+        fileSymbol("README.md").cacheKey() == fileSymbol("doc.md").cacheKey())
+        return 155;
     showFiles(false);
     pump();
     if (controls.size() != 3)

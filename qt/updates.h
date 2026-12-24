@@ -195,8 +195,8 @@ inline void aboutQtBuild(QWidget *parent, bool automatic, std::function<void(boo
     body->addWidget(status);
     auto controls = row(body);
     auto update = new QPushButton("Проверить обновления");
-    controls->addWidget(update);
     controls->addStretch();
+    controls->addWidget(update);
     auto selected = std::make_shared<Release>();
     auto install = new QPushButton("Установить");
     install->setObjectName("primary");
@@ -205,7 +205,11 @@ inline void aboutQtBuild(QWidget *parent, bool automatic, std::function<void(boo
     auto link = new QPushButton("Релиз");
     link->hide();
     controls->addWidget(link);
-    controls->addWidget(button("", "Закрыть", [&] { dialog.accept(); }, "Закрыть"));
+    auto close = button("", "Закрыть", [&] { dialog.accept(); }, "Закрыть");
+    controls->addWidget(close);
+    controls->addStretch();
+    for (auto action : {update, link, close})
+        action->setProperty("tone", "neutral");
     QObject::connect(link, &QPushButton::clicked, &dialog,
                      [=] { QDesktopServices::openUrl(link->property("release").toUrl()); });
     QObject::connect(install, &QPushButton::clicked, &dialog, [&] {

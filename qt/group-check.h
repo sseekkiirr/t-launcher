@@ -69,11 +69,19 @@ inline int ui::Workspace::checkGroups() {
             auto dots = d->findChildren<QPushButton *>("colorPreset");
             auto custom = d->findChild<QPushButton *>("customColor");
             auto automatic = d->findChild<QPushButton *>("autoColor");
-            if (dots.size() != 8 || !custom || !automatic) {
+            if (dots.size() != 9 || !custom || !automatic) {
                 d->close();
                 return;
             }
-            paletteOk = automatic->width() <= 60 && automatic->isChecked();
+            auto area = d->findChild<QScrollArea *>();
+            auto save = d->findChild<QPushButton *>("primary");
+            auto del = d->findChild<QPushButton *>("danger");
+            if (auto shot = qEnvironmentVariable("TL_GROUP_SCREENSHOT"); !shot.isEmpty())
+                d->grab().save(shot);
+            paletteOk = area && area->horizontalScrollBar()->maximum() == 0 &&
+                        save && del && save->x() < del->x() &&
+                        save->y() - area->geometry().bottom() >= 11 &&
+                        automatic->width() <= 60 && automatic->isChecked();
             for (int i = 1; i < dots.size(); ++i)
                 paletteOk &= dots[i]->x() - dots[i-1]->geometry().right() >= 7;
             dots.first()->click();

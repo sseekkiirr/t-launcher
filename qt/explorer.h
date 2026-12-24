@@ -1,7 +1,55 @@
 #pragma once
 #include "file-bridge.h"
 
+#include "open-with.h"
+
 namespace ui {
+inline void openWith(QMenu &parent, const QString &path) {
+    auto menu = parent.addMenu(icon("OpenRight"), "Открыть в");
+    menu->setObjectName("fileMenu");
+    menu->addAction(icon("Monitor"), "Приложение по умолчанию", [&parent, path] {
+        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+            QMessageBox::warning(&parent, "Проводник", "Не удалось открыть файл.");
+    });
+    QObject::connect(menu, &QMenu::aboutToShow, menu, [menu, path] {
+        menu->addSeparator();
+        applicationChoices(menu, path);
+        menu->actions().last()->setIcon(icon("Folder"));
+        for (auto action : menu->actions()) {
+            if (action->isSeparator())
+                continue;
+            if (action->icon().isNull())
+                action->setIcon(icon("Box"));
+            action->setIconVisibleInMenu(true);
+        }
+    }, Qt::SingleShotConnection);
+}
+
+inline QIcon fileSymbol(QString name) {
+    static const auto data = QJsonDocument::fromJson(resource("file-icons.json")).object();
+    static const auto types = data["types"].toObject();
+    static QHash<QString, QIcon> cache;
+    name = name.toLower();
+    auto key = types["/" + name].toString();
+    if (key.isEmpty())
+        key = str(types, QFileInfo(name).suffix());
+    if (!cache.contains(key)) {
+        QSvgRenderer svg(str(data["icons"].toObject(), key).toUtf8());
+        if (!svg.isValid())
+            cache.insert(key, icon("File"));
+        else {
+            QPixmap image(48, 48);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            svg.render(&painter);
+            painter.end();
+            image.setDevicePixelRatio(2);
+            cache.insert(key, QIcon(image));
+        }
+    }
+    return cache.value(key);
+}
+
 class FileRow : public QTreeWidgetItem {
     static QString date(qint64 millis) {
         return millis == -1 ? QString("—") :
@@ -133,6 +181,7 @@ class FileList : public QTreeWidget {
     bool local = true;
     std::function<void(bool, Arr, QString)> copy;
     FileList() {
+        setIconSize(QSize(20, 20));
         setItemDelegate(new FileDetailsDelegate(this));
         setSelectionMode(ExtendedSelection);
         setDragDropMode(DragDrop);
@@ -198,6 +247,9 @@ class Explorer : public QWidget {
             return;
         auto serial = p.serial;
         QMenu menu(this);
+        menu.setObjectName("fileMenu");
+        if (p.list->local && !item["dir"].toBool() && !name.isEmpty())
+            openWith(menu, path);
         if (item["dir"].toBool())
             menu.addAction(icon("Shell"), "Открыть путь в терминале", [=] {
                 if (serial == panes[i].serial)
@@ -216,6 +268,7 @@ class Explorer : public QWidget {
                 confirm.setText("Удалить навсегда" +
                                 QString(item["dir"].toBool() ? " вместе с содержимым" : "") + "?\n" +
                                 (pane.list->local ? "Локально" : str(project, "host")) + " · " + path);
+                confirm.button(QMessageBox::Yes)->setProperty("deleteAction", true);
                 confirm.setDefaultButton(QMessageBox::Cancel);
                 if (confirm.exec() != QMessageBox::Yes || serial != pane.serial)
                     return;
@@ -419,10 +472,10 @@ class Explorer : public QWidget {
                           p.address->setCursorPosition(p.address->text().size());
                           p.parent = str(result, "parent");
                           p.up->setEnabled(!p.parent.isEmpty() && p.parent != p.list->directory);
-                          auto folder = icon("Folder", "#88c7ff"), file = icon("File");
+                          auto folder = icon("Folder", "#88c7ff");
                           for (auto value : result["items"].toArray()) {
                               auto f = value.toObject();
-                              new FileRow(p.list, f, f["dir"].toBool() ? folder : file);
+                              new FileRow(p.list, f, f["dir"].toBool() ? folder : fileSymbol(str(f, "name")));
                           }
                           p.applyFilter();
                       });

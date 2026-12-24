@@ -14,7 +14,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$build/terminal" "$contents/MacOS/t-launcher-qt"
 cp "$build/tl-files" "$contents/MacOS/"
 cp "$build"/LICENSE-{leveldb,snappy} "$contents/Resources/"
-cp qt/LICENSE-lucide "$contents/Resources/"
+cp qt/LICENSE-material qt/LICENSE-lucide "$contents/Resources/"
 cp "${VTERM_SOURCE:-$build/_deps/vterm-src}/LICENSE" "$contents/Resources/LICENSE-libvterm"
 cp packaging/rocket.icns "$contents/Resources/"
 cat > "$contents/Info.plist" <<PLIST

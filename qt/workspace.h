@@ -1,5 +1,6 @@
 #pragma once
 #include "explorer.h"
+#include "markdown.h"
 #include "electron-import.h"
 #include "ssh-errors.h"
 #include "project-options.h"
@@ -189,7 +190,34 @@ class Workspace : public QWidget {
             for (auto b : {edit, commit, cancel})
                 tools->addWidget(b);
             tools->addStretch();
-            layout->addWidget(text, 1);
+            auto toggle = new QPushButton("Предпросмотр");
+            toggle->setCheckable(true);
+            toggle->setChecked(true);
+            tools->addWidget(toggle);
+            auto toolbar = markdownTools(text);
+            layout->addWidget(toolbar);
+            auto split = new QSplitter;
+            split->setChildrenCollapsible(false);
+            auto preview = new MarkdownView;
+            split->addWidget(text);
+            split->addWidget(preview);
+            auto balance = [=] {
+                if (split->sizes().contains(0))
+                    split->setSizes({400, 400});
+            };
+            layout->addWidget(split, 1);
+            auto refresh = [=] { preview->renderText(text->toPlainText()); };
+            connect(text, &QPlainTextEdit::textChanged, page, [=] {
+                if (toggle->isChecked())
+                    refresh();
+            });
+            connect(toggle, &QPushButton::toggled, page, [=](bool visible) {
+                preview->setVisible(visible);
+                if (visible) {
+                    balance();
+                    refresh();
+                }
+            });
             auto add = new QPushButton("Добавить описание");
             add->setObjectName("addDescription");
             layout->addWidget(add, 1, Qt::AlignCenter);
@@ -199,7 +227,14 @@ class Workspace : public QWidget {
                 edit->setVisible(!editing && !empty);
                 commit->setVisible(editing);
                 cancel->setVisible(editing);
-                text->setVisible(editing || !empty);
+                toolbar->setVisible(editing);
+                toggle->setVisible(editing);
+                split->setVisible(editing || !empty);
+                preview->setVisible(!editing || toggle->isChecked());
+                text->setVisible(editing);
+                if (editing && toggle->isChecked())
+                    balance();
+                refresh();
                 text->setReadOnly(!editing);
                 if (editing)
                     text->setFocus();
@@ -1096,6 +1131,7 @@ class Workspace : public QWidget {
         auto area = new QScrollArea;
         area->setWidgetResizable(true);
         container.addWidget(area);
+        container.setSpacing(11);
         auto fields = new QWidget;
         area->setWidget(fields);
         QFormLayout form(fields);
@@ -1219,6 +1255,8 @@ class Workspace : public QWidget {
             connect(createGroup, &QCheckBox::toggled, &d, showGroup);
         }
         auto actions = new QHBoxLayout;
+        actions->setSpacing(9);
+        actions->addStretch();
         bool remove = false;
         if (!fresh) {
             auto del = button(
@@ -1233,11 +1271,13 @@ class Workspace : public QWidget {
                             return;
                         }
                     }
-                    if (QMessageBox::question(
-                            &d, "Удаление",
-                            folder    ? "Удалить группу, сохранив содержимое?"
-                            : project ? "Закрыть вкладки и удалить проект с его командами?"
-                                      : "Удалить команду?") == QMessageBox::Yes) {
+                    QMessageBox confirm(QMessageBox::Warning, "Удаление",
+                        folder    ? "Удалить группу, сохранив содержимое?"
+                        : project ? "Закрыть вкладки и удалить проект с его командами?"
+                                  : "Удалить команду?", QMessageBox::Yes | QMessageBox::Cancel, &d);
+                    confirm.button(QMessageBox::Yes)->setProperty("deleteAction", true);
+                    confirm.setDefaultButton(QMessageBox::Cancel);
+                    if (confirm.exec() == QMessageBox::Yes) {
                         remove = true;
                         d.accept();
                     }
@@ -1247,8 +1287,9 @@ class Workspace : public QWidget {
             del->setEnabled(!project || folder || projects.size() > 1);
             actions->addWidget(del);
         }
-        actions->addStretch();
-        actions->addWidget(button("", "Отмена", [&] { d.reject(); }, "Отмена"));
+        auto dismiss = button("", "Отмена", [&] { d.reject(); }, "Отмена");
+        dismiss->setProperty("tone", "neutral");
+        actions->addWidget(dismiss);
         auto ok = button(
             "", "Сохранить",
             [&] {
@@ -1282,12 +1323,20 @@ class Workspace : public QWidget {
             "Сохранить");
         ok->setDefault(true);
         ok->setObjectName("primary");
-        actions->addWidget(ok);
+        if (fresh)
+            ok->setText("Создать");
+        actions->insertWidget(1, ok);
+        actions->addStretch();
         container.addLayout(actions);
-        d.resize(project && !folder ? 580 : 510,
+        d.ensurePolished();
+        // Leave room for the entire palette even when a vertical scrollbar appears.
+        const int frame = container.contentsMargins().left() + container.contentsMargins().right()
+                          + 2 * area->frameWidth() + area->verticalScrollBar()->sizeHint().width();
+        const int width = qMax(project && !folder ? 580 : 510, form.minimumSize().width() + frame);
+        d.resize(qMin(width, d.screen()->availableGeometry().width() - 32),
                  qMin(d.screen()->availableGeometry().height() - 90,
                       project && !folder ? (options.remote() ? 735 : 560)
-                                         : form.sizeHint().height() + 95));
+                                         : form.sizeHint().height() + 69));
         if (!d.exec())
             return;
         auto gid = combo->currentData().toString();

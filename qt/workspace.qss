@@ -28,6 +28,10 @@ QScrollBar:vertical {width:8px;background:#17191f}
 QScrollBar::handle:vertical {background:#424957;min-height:20px;border-radius:4px}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
 QMenu::item {padding:7px 16px}
+QMenu {padding:0;border:1px solid #363a46}
+QMenu::icon {left:6px}
+QMenu#fileMenu::item {padding:6px 24px 6px 16px}
+QMenu#fileMenu::separator {height:1px;background:#464b59;margin:5px 10px}
 QTreeWidget::branch {border:none; border-radius:0;}
 QTreeWidget::branch:selected {background:#263849}
 QWidget#terminalTools,QTabWidget::right-corner {background:#17191f;border:none;}
@@ -56,3 +60,28 @@ QDialog QPushButton:checked {border:1px solid #88c7ff}
 QTreeWidget#navigation::item,QTreeWidget#navigation::item:selected,QTreeWidget#navigation::item:hover {
     background:transparent; border:none; border-radius:0;
 }
+
+QTextEdit#markdownView {background:#171a20;color:#e3e6f1;border:1px solid #363a46;border-radius:7px;padding:10px;selection-background-color:#375576}
+QToolBar#markdownTools {border:0;spacing:3px}
+QToolBar#markdownTools QToolButton {background:#242934;border:0;border-radius:5px;padding:5px 7px}
+QToolBar#markdownTools QToolButton:hover {background:#375576}
+QFileDialog QAbstractItemView {background:#171a20;alternate-background-color:#202630;color:#e3e6f1;selection-background-color:#375576;selection-color:white}
+QFileDialog QAbstractItemView::item:hover {background:#2b303b;color:white}
+QFileDialog QAbstractItemView::item:selected {background:#375576;color:white}
+QFileDialog QAbstractItemView::item:disabled {color:#959eb0}
+QMessageBox QLabel {padding:6px;color:#e3e6f1}
+QDialog QPushButton[tone], QDialog QPushButton#primary, QDialog QPushButton#danger {
+    min-width:68px;padding:8px 14px;border:1px solid transparent;border-radius:7px;
+    background:#393f4e;color:white;font-weight:bold;
+}
+QDialog QPushButton[tone="confirm"] {background:#245eb7}
+QDialog QPushButton#primary, QDialog QPushButton[tone="positive"] {background:#13764d}
+QDialog QPushButton#danger, QDialog QPushButton[tone="negative"] {background:#b93344}
+QDialog QPushButton[tone="neutral"]:hover, QDialog QPushButton[tone="neutral"]:focus {background:#4b5364}
+QDialog QPushButton[tone="confirm"]:hover, QDialog QPushButton[tone="confirm"]:focus {background:#306dc6}
+QDialog QPushButton#primary:hover, QDialog QPushButton#primary:focus,
+QDialog QPushButton[tone="positive"]:hover, QDialog QPushButton[tone="positive"]:focus {background:#168254}
+QDialog QPushButton#danger:hover, QDialog QPushButton#danger:focus,
+QDialog QPushButton[tone="negative"]:hover, QDialog QPushButton[tone="negative"]:focus {background:#c43a4a}
+QDialog QPushButton[tone]:pressed, QDialog QPushButton#primary:pressed, QDialog QPushButton#danger:pressed {background:#252b37}
+QDialog QPushButton[tone]:disabled, QDialog QPushButton#primary:disabled, QDialog QPushButton#danger:disabled {background:#292c35;color:#959eb0}

@@ -303,7 +303,7 @@ class Preferences : public QDialog {
                 updateKeys();
             },
             "Сбросить клавиши");
-        controls->addWidget(resetKeys);
+        controls->setContentsMargins(0, 14, 0, 0);
         connect(tree, &QTreeWidget::currentItemChanged, this, [=](QTreeWidgetItem *item) {
             if (!item)
                 return;
@@ -313,7 +313,9 @@ class Preferences : public QDialog {
         });
         tree->setCurrentItem(appearance);
         controls->addStretch();
-        controls->addWidget(button("", "Отмена", [this] { reject(); }, "Отмена"));
+        auto dismiss = button("", "Отмена", [this] { reject(); }, "Отмена");
+        dismiss->setProperty("tone", "neutral");
+
         auto save = button("", "Сохранить", [=] {
 #ifndef Q_OS_WIN
             const bool clear = clearPassword->isChecked();
@@ -326,6 +328,9 @@ class Preferences : public QDialog {
         }, "Сохранить");
         save->setObjectName("primary");
         controls->addWidget(save);
+        controls->addWidget(resetKeys);
+        controls->addWidget(dismiss);
+        controls->addStretch();
         updateKeys();
     }
 };

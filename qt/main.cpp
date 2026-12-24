@@ -394,10 +394,58 @@ class DialogLabels final : public QObject {
     bool eventFilter(QObject *obj, QEvent *event) override {
         if (event->type() != QEvent::Show)
             return false;
+        if (auto message = qobject_cast<QMessageBox *>(obj)) {
+            message->setIcon(QMessageBox::NoIcon);
+            for (auto label : message->findChildren<QLabel *>())
+                label->setAlignment(Qt::AlignCenter);
+            if (!message->parentWidget())
+                message->setStyleSheet(QString::fromUtf8(ui::resource("workspace.qss")));
+            // The native message grid reserves a leading column for its icon.
+            if (auto grid = qobject_cast<QGridLayout *>(message->layout())) {
+                grid->setVerticalSpacing(18);
+                for (auto widget : message->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) {
+                    if (!qobject_cast<QDialogButtonBox *>(widget) &&
+                        widget->objectName() != "qt_msgbox_label")
+                        continue;
+                    int index = grid->indexOf(widget);
+                    if (index < 0)
+                        continue;
+                    int row, column, height, width;
+                    grid->getItemPosition(index, &row, &column, &height, &width);
+                    grid->removeWidget(widget);
+                    grid->addWidget(widget, row, 0, height, -1);
+                }
+            }
+            message->adjustSize();
+        }
         auto box = qobject_cast<QDialogButtonBox *>(obj);
         if (!box)
             return false;
+        box->setCenterButtons(true);
         using B = QDialogButtonBox;
+        if (auto layout = qobject_cast<QHBoxLayout *>(box->layout())) {
+            auto buttons = box->buttons();
+            auto rank = [box](QAbstractButton *button) {
+                if (box->standardButton(button) == B::Cancel || button->property("cancelAction").toBool())
+                    return 3;
+                switch (box->buttonRole(button)) {
+                case B::YesRole:
+                case B::AcceptRole:
+                case B::ApplyRole: return 0;
+                case B::NoRole:
+                case B::RejectRole: return 2;
+                default: return 1;
+                }
+            };
+            std::stable_sort(buttons.begin(), buttons.end(), [&](auto a, auto b) { return rank(a) < rank(b); });
+            layout->setDirection(QBoxLayout::LeftToRight);
+            while (auto item = layout->takeAt(0))
+                delete item;
+            layout->addStretch();
+            for (auto button : buttons)
+                layout->addWidget(button);
+            layout->addStretch();
+        }
         static const QMap<B::StandardButton, QString> captions{
             {B::Yes, "Да"}, {B::No, "Нет"}, {B::Ok, "ОК"}, {B::Cancel, "Отмена"},
             {B::Save, "Сохранить"}, {B::Open, "Открыть"}, {B::Close, "Закрыть"},
@@ -407,12 +455,29 @@ class DialogLabels final : public QObject {
             auto key = box->standardButton(button);
             if (captions.contains(key) && !(key == B::Ok && button->text() == "Сохранить"))
                 button->setText(captions.value(key));
+            auto role = box->buttonRole(button);
+            QString tone = "neutral";
+            if (role == B::NoRole || role == B::DestructiveRole)
+                tone = "negative";
+            else if (role == B::YesRole || role == B::ApplyRole || key == B::Save ||
+                     button->text() == "Сохранить")
+                tone = "positive";
+            else if (role == B::AcceptRole)
+                tone = "confirm";
+            if (button->property("deleteAction").toBool()) {
+                button->setText("Удалить");
+                tone = "negative";
+            }
+            button->setProperty("tone", tone);
+            button->style()->unpolish(button);
+            button->style()->polish(button);
         }
         return false;
     }
 };
 int main(int argc,char **argv) {
     QApplication app(argc,argv);
+    QApplication::setAttribute(Qt::AA_DontShowIconsInMenus, false);
     DialogLabels labels;
     app.installEventFilter(&labels);
     auto args=app.arguments().mid(1);

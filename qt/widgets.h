@@ -74,7 +74,7 @@ inline QWidget *colorPicker(QString &choice) {
     automatic->setFixedSize(54, 30);
     custom->setFixedSize(76, 30);
     for (QString value : {"#bda6ff", "#88c7ff", "#62dbc8", "#a5dc83", "#f5cf76", "#ffab77",
-                          "#ff99bd", "#b5bdcc"}) {
+                          "#ff99bd", "#ef4444", "#b5bdcc"}) {
         auto b = button("", value, [value, &choice] { choice = value; });
         b->setObjectName("colorPreset");
         b->setFixedSize(20, 20);
