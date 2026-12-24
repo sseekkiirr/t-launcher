@@ -98,10 +98,59 @@ inline int ui::Workspace::checkLayout() {
     pump();
     if (editor->width() < 60 || preview->width() < 60)
         return 158;
-    editor->setPlainText("one\ntwo");
+    auto divider = toolbar->findChild<QAction *>("insertDivider");
+    auto checkDivider = [&](QString source, int position, QString expected) {
+        editor->setPlainText(source);
+        auto cursor = editor->textCursor();
+        cursor.setPosition(position);
+        editor->setTextCursor(cursor);
+        divider->trigger();
+        if (editor->toPlainText() != expected)
+            return false;
+        int rules = 0;
+        for (auto block = preview->document()->begin(); block.isValid(); block = block.next()) {
+            if (block.blockFormat().headingLevel())
+                return false;
+            if (block.blockFormat().hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth))
+                ++rules;
+        }
+        editor->undo();
+        return rules == 1 && editor->toPlainText() == source;
+    };
+    if (!divider || !checkDivider("", 0, "***") || !checkDivider("ab", 0, "***\nab") ||
+        !checkDivider("ab", 1, "a\n***\nb") || !checkDivider("ab", 2, "ab\n***") ||
+        !checkDivider("a\n\nb", 2, "a\n***\nb") ||
+        !checkDivider("a\n\n\n\nb", 3, "a\n\n***\n\nb"))
+        return 166;
+    const QString breaks = "\none\ntwo\n\nthree\n\n\nfour\n";
+    editor->setPlainText(breaks);
+    if (preview->toPlainText() != breaks) {
+        qWarning() << preview->toPlainText();
+        return 162;
+    }
+    editor->setPlainText("| A | B |\n| --- | --- |\n| 1 | 2 |");
+    if (!preview->document()->find("A").currentTable())
+        return 163;
+    const QString note = "# Описание проекта\nСборка и запуск\nЛокальное окружение\n\n"
+                         "## Подготовка\n- Установить зависимости\n- Проверить настройки\n"
+                         "- Запустить **сервер**\n\n> Используйте тестовый профиль.\n\n"
+                         "```sh\necho hello\n\necho done\n```";
+    editor->setPlainText(note);
+    pump();
+    const auto rendered = preview->toPlainText();
+    if (!preview->document()->find("Установить").currentList() ||
+        !rendered.contains("echo hello\n\necho done")) {
+        qWarning() << rendered;
+        return 165;
+    }
+    if (auto shot = qEnvironmentVariable("TL_MD_SHOT"); !shot.isEmpty())
+        description->grab().save(shot + ".edit.png");
     description->findChild<QPushButton *>("saveDescription")->click();
-    if (!editor->isReadOnly() || str(current(), "description") != "one\ntwo")
+    if (!editor->isReadOnly() || str(current(), "description") != note || preview->toPlainText() != rendered)
         return 152;
+    pump();
+    if (auto shot = qEnvironmentVariable("TL_MD_SHOT"); !shot.isEmpty())
+        description->grab().save(shot + ".png");
     if (editor->isVisible() || !preview->isVisible() || toolbar->isVisible())
         return 154;
     if (fileSymbol("a.PDF").cacheKey() != fileSymbol("b.pdf").cacheKey() ||

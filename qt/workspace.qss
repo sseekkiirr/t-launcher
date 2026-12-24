@@ -61,7 +61,7 @@ QTreeWidget#navigation::item,QTreeWidget#navigation::item:selected,QTreeWidget#n
     background:transparent; border:none; border-radius:0;
 }
 
-QTextEdit#markdownView {background:#171a20;color:#e3e6f1;border:1px solid #363a46;border-radius:7px;padding:10px;selection-background-color:#375576}
+QTextEdit#markdownView {background:#20232b;font-size:16px;color:#e3e6f1;border:1px solid #363a46;border-radius:7px;padding:18px;selection-background-color:#375576}
 QToolBar#markdownTools {border:0;spacing:3px}
 QToolBar#markdownTools QToolButton {background:#242934;border:0;border-radius:5px;padding:5px 7px}
 QToolBar#markdownTools QToolButton:hover {background:#375576}
