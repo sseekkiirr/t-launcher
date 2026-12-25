@@ -29,16 +29,36 @@ class Terminal : public QWidget {
         vterm_mouse_move(vt,cell.y(),cell.x(),VTERM_MOD_NONE);
     }
     int anchor=-1, end=-1;
+    bool selecting=false;
+    QPoint dragPos;
+    QTimer edgeTimer;
+    void clearSelection() {
+        selecting=false;
+        edgeTimer.stop();
+        anchor=-1;
+    }
+    int firstRow() const { return int(history.size())-offset; }
+    int edgeDirection() const {
+        if (alt) return 0;
+        if (dragPos.y()<=contentsRect().top()) return 1;
+        if (dragPos.y()>=contentsRect().bottom()) return -1;
+        return 0;
+    }
+    void scrollHistory(int lines) {
+        offset=qBound(0,offset+lines,int(history.size()));
+        if(selecting) end=index(dragPos);
+        update();
+    }
     int index(QPoint pos) const {
         const auto cell = cellAt(pos);
-        return cell.y()*cols + cell.x();
+        return (firstRow()+cell.y())*cols + cell.x();
     }
     QString selectedText() const {
         if (anchor < 0) return {};
         QString data;
         for(int i=qMin(anchor,end);i<=qMax(anchor,end);i++) {
             if(i>qMin(anchor,end) && i%cols==0) data+='\n';
-            auto a=cell(i/cols,i%cols);
+            auto a=bufferCell(i/cols,i%cols);
             if(!a.chars[0] || a.attrs.conceal) data+=' ';
             else data+=glyph(a);
         }
@@ -71,9 +91,12 @@ class Terminal : public QWidget {
         return QColor(c.rgb.red,c.rgb.green,c.rgb.blue);
     }
     VTermScreenCell cell(int r,int c) const {
+        return bufferCell(firstRow()+r,c);
+    }
+    VTermScreenCell bufferCell(int r,int c) const {
+        if (r<history.size()) return history.at(r).value(c);
+        r-=int(history.size());
         VTermScreenCell result{};
-        r -= offset;
-        if (r<0) return history.at(history.size()+r).value(c);
         vterm_screen_get_cell(screen,{r,c},&result);
         return result;
     }
@@ -95,7 +118,8 @@ class Terminal : public QWidget {
             if (a.chars[0]==UINT32_MAX) continue;
             auto fg=color(a.fg), bg=color(a.bg);
             if (a.attrs.reverse) std::swap(fg,bg);
-            if(anchor>=0 && r*cols+c>=qMin(anchor,end) && r*cols+c<=qMax(anchor,end))
+            const int i=(firstRow()+r)*cols+c;
+            if(anchor>=0 && i>=qMin(anchor,end) && i<=qMax(anchor,end))
                 bg=selection;
             QRect box(c*cw,r*ch,cw*qMax(1,int(a.width)),ch);
             p.fillRect(box,bg);
@@ -116,7 +140,7 @@ class Terminal : public QWidget {
         }
     }
     void resizeEvent(QResizeEvent *) override {
-        anchor=-1;
+        clearSelection();
         cols=qMax(2,contentsRect().width()/cw);
         rows=qMax(2,contentsRect().height()/ch);
         offset=0;
@@ -141,7 +165,7 @@ class Terminal : public QWidget {
             return;
         }
         offset=0;
-        anchor=-1;
+        clearSelection();
         update();
         if ((shortcut && e->key()==Qt::Key_V)
 #ifdef Q_OS_MACOS
@@ -178,29 +202,45 @@ class Terminal : public QWidget {
     }
     void mousePressEvent(QMouseEvent *e) override {
         if(!mouse || e->modifiers().testFlag(Qt::ShiftModifier)) {
-            if (e->button() != Qt::LeftButton)
-                return;
-            if(e->type()==QEvent::MouseButtonPress) anchor=end=index(e->pos());
-            else if(end==anchor) anchor=-1;
+            if(e->button()!=Qt::LeftButton) return;
+            selecting=true;
+            dragPos=e->pos();
+            anchor=end=index(dragPos);
             update();
             return;
         }
         mousePosition(e->pos());
-        vterm_mouse_button(vt,e->button()==Qt::LeftButton?1:3,e->type()==QEvent::MouseButtonPress,VTERM_MOD_NONE);
+        vterm_mouse_button(vt,e->button()==Qt::LeftButton?1:3,true,VTERM_MOD_NONE);
     }
     void mouseMoveEvent(QMouseEvent *e) override {
-        if(anchor>=0 && e->buttons().testFlag(Qt::LeftButton)) {
-            end=index(e->pos());
+        if(selecting && e->buttons().testFlag(Qt::LeftButton)) {
+            dragPos=e->pos();
+            end=index(dragPos);
+            if(!edgeDirection()) edgeTimer.stop();
+            else if(!edgeTimer.isActive()) edgeTimer.start();
             update();
         } else if(mouse) mousePosition(e->pos());
     }
-    void mouseReleaseEvent(QMouseEvent *e) override { mousePressEvent(e); }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        if(selecting && e->button()==Qt::LeftButton) {
+            selecting=false;
+            edgeTimer.stop();
+            if(end==anchor) anchor=-1;
+            update();
+        } else if(mouse && !e->modifiers().testFlag(Qt::ShiftModifier)) {
+            mousePosition(e->pos());
+            vterm_mouse_button(vt,e->button()==Qt::LeftButton?1:3,false,VTERM_MOD_NONE);
+        }
+    }
     void wheelEvent(QWheelEvent *e) override {
-        anchor=-1;
-        int d=e->angleDelta().y()>0?1:-1;
-        if(mouse) vterm_mouse_button(vt,d>0?4:5,true,VTERM_MOD_NONE);
-        else if(!alt) offset=qBound(0,offset+3*d,int(history.size()));
-        update();
+        int delta=e->angleDelta().y();
+        if(!delta) delta=e->pixelDelta().y();
+        if(!delta) return;
+        if(mouse && !selecting) vterm_mouse_button(vt,delta>0?4:5,true,VTERM_MOD_NONE);
+        else if(!alt) {
+            if(selecting) dragPos=e->position().toPoint();
+            scrollHistory(delta>0?3:-3);
+        }
     }
 public:
     std::function<void()> onConnected;
@@ -241,7 +281,7 @@ public:
             if (ch < 32 || ch == 127)
                 return false;
         offset = 0;
-        anchor = -1;
+        clearSelection();
         auto line = secret + '\r';
         const bool sent = pty.writeSecret(line);
         line.fill(0);
@@ -316,6 +356,13 @@ public:
         setFocus();
     }
     Terminal(QStringList args, QString folder={}) {
+        edgeTimer.setInterval(60);
+        connect(&edgeTimer,&QTimer::timeout,this,[this] {
+            const int direction=edgeDirection();
+            if(!direction || (direction>0 ? offset==history.size() : !offset))
+                edgeTimer.stop();
+            else scrollHistory(direction);
+        });
         setFocusPolicy(Qt::StrongFocus);
         setWindowTitle("t-launcher · "+args.first());
         terminalFont.setPixelSize(14);
@@ -335,18 +382,30 @@ public:
         callbacks.settermprop=[](VTermProp p,VTermValue *v,void *ctx){
             auto t=static_cast<Terminal*>(ctx);
             if(p==VTERM_PROP_CURSORVISIBLE) t->cursor=v->boolean;
-            if(p==VTERM_PROP_ALTSCREEN) { t->alt=v->boolean; t->offset=0; }
+            if(p==VTERM_PROP_ALTSCREEN) { t->clearSelection(); t->alt=v->boolean; t->offset=0; }
             if(p==VTERM_PROP_MOUSE) t->mouse=v->number;
             return 1;
         };
         callbacks.sb_pushline=[](int n,const VTermScreenCell *line,void *ctx){
-            auto &h=static_cast<Terminal*>(ctx)->history;
+            auto t=static_cast<Terminal*>(ctx);
+            auto &h=t->history;
             h.append(QList<VTermScreenCell>(line,line+n));
-            if(h.size()>5000) h.removeFirst();
+            if(h.size()>5000) {
+                h.removeFirst();
+                if(t->anchor>=0) {
+                    if(qMax(t->anchor,t->end)<t->cols) t->clearSelection();
+                    else {
+                        t->anchor=qMax(0,t->anchor-t->cols);
+                        t->end=qMax(0,t->end-t->cols);
+                    }
+                }
+            }
+            if(t->offset || t->selecting) t->offset=qMin(t->offset+1,int(h.size()));
             return 1;
         };
         callbacks.sb_clear=[](void *ctx){
             auto t=static_cast<Terminal*>(ctx);
+            t->clearSelection();
             t->history.clear();
             t->offset=0;
             return 1;

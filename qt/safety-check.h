@@ -170,7 +170,36 @@ inline int ui::Workspace::checkSafety() {
         return 153;
 #endif
     term->offset = 0;
-    term->anchor = -1;
+    term->clearSelection();
+    const QPointF bottom(30, term->contentsRect().bottom());
+    const QPointF top(30, term->contentsRect().top());
+    auto dragEvent = [&](QEvent::Type type, QPointF pos) {
+        QMouseEvent event(type, pos, pos, type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(term, &event);
+    };
+    auto scroll = [&](int delta) {
+        QWheelEvent event(top, top, {}, QPoint(0, delta), Qt::LeftButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QApplication::sendEvent(term, &event);
+    };
+    dragEvent(QEvent::MouseButtonPress, bottom);
+    const int origin = term->anchor;
+    dragEvent(QEvent::MouseMove, top);
+    if (!term->edgeTimer.isActive()) return 154;
+    QMetaObject::invokeMethod(&term->edgeTimer, "timeout");
+    if (term->offset != 1) return 155;
+    scroll(120);
+    const auto extended = term->selectedText();
+    if (term->anchor != origin || extended.count('\n') != term->rows + 3) return 156;
+    scroll(-120);
+    if (term->offset != 1 || term->selectedText().count('\n') != term->rows) return 157;
+    scroll(120);
+    dragEvent(QEvent::MouseButtonRelease, top);
+    scroll(-120);
+    if (term->edgeTimer.isActive() || term->selectedText() != extended) return 158;
+    term->offset = 0;
+    term->clearSelection();
     setTabName(tabs, 1, "SSH 1");
     remember();
     save();
