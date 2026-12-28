@@ -58,9 +58,9 @@ inline Terminal *start(QWidget *parent, const Obj &p, QWidget *page, const QStri
         folder.clear();
     }
     auto terminal = new Terminal(args, folder);
-    terminal->lastDirectory = host.isEmpty() ? folder : page->property("folder").toString();
-    if (terminal->lastDirectory.isEmpty())
-        terminal->lastDirectory = str(p, "folder");
+    terminal->directory.path = host.isEmpty() ? folder : page->property("folder").toString();
+    if (terminal->directory.path.isEmpty())
+        terminal->directory.path = str(p, "folder");
     terminal->applyTheme(str(p, "terminalTheme"));
     terminal->waiting = marker.toUtf8();
     return terminal;

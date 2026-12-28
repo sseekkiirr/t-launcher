@@ -696,7 +696,7 @@ class Workspace : public QWidget {
                 bool local = !tabs->property("remote").toBool() || page->property("local").toBool();
                 auto path = local ? term->pty.workingDirectory() : QString();
                 if (path.isEmpty())
-                    path = term->lastDirectory;
+                    path = term->directory.path;
 #ifdef Q_OS_WIN
                 if (local && path.size() > 2 && path.startsWith('/') && path.at(2) == ':')
                     path.remove(0, 1);

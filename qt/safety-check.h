@@ -1,6 +1,34 @@
 #pragma once
 
 inline int ui::Workspace::checkSafety() {
+    const QByteArray url = "\033]7;file://host/my%20folder\033\\";
+    const QByteArray raw = "\033]7;file://t-launcher/my #folder\007";
+    for (const auto &message : {url, raw}) {
+        for (int split = 0; split <= message.size(); ++split) {
+            Osc7Directory directory;
+            directory.feed(message.left(split));
+            directory.feed(message.mid(split));
+            if (directory.path != (message == url ? "/my folder" : "/my #folder"))
+                return 167;
+        }
+    }
+    Osc7Directory directory;
+    directory.feed(raw + url + "\033]7;file://host/bad%00path\007");
+    if (directory.path != "/my folder")
+        return 168;
+    const QByteArray prefix = "\033]7;file://host";
+    const QByteArray oversized = prefix + "/" + QByteArray(16384, 'x');
+    directory.feed(oversized + "\007");
+    directory.feed(oversized);
+    if (directory.path != "/my folder")
+        return 169;
+    directory.feed(raw);
+    if (directory.path != "/my #folder")
+        return 170;
+    directory.feed(oversized.left(16384) + "\033");
+    directory.feed("\\");
+    if (directory.path.size() != 16384 - prefix.size())
+        return 171;
     const auto rows = session::restoreTabs(Obj{{"host", "example.invalid"},
         {"qtTabs", Arr{"SSH 1", Obj{{"number", 1}, {"local", false}},
                        Obj{{"number", 1}, {"local", true}}}}});
@@ -260,13 +288,6 @@ inline int ui::Workspace::checkSafety() {
             QKeyEvent key(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
             QApplication::sendEvent(&prompt, &key);
         };
-        prompt.readDirectory("\033]7;file://host/my%20");
-        prompt.readDirectory("folder\033\\");
-        if (prompt.lastDirectory != "/my folder")
-            return 158;
-        prompt.readDirectory("\033]7;file://t-launcher/my #folder\007");
-        if (prompt.lastDirectory != "/my #folder")
-            return 159;
         if (!waitFor("READY"))
             return 54;
         enter("bad");
