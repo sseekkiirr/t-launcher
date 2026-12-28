@@ -88,19 +88,70 @@ inline int ui::Workspace::checkProjectChanges() {
         window.terminals.value(key) != tabs || window.explorers.value(key) == explorer ||
         window.current()["localFolder"] != root.path())
         return 181;
+    int retries = 0;
+    auto arm = [&](int delay) {
+        auto page = static_cast<QStackedWidget *>(tabs->currentWidget());
+        auto terminal = dynamic_cast<Terminal *>(page->currentWidget());
+        if (!terminal)
+            return false;
+        page->setProperty("attempts", 2);
+        page->setProperty("pending", true);
+        session::scheduleReconnect(terminal, page, delay, [&] { ++retries; });
+        return true;
+    };
+    if (!arm(0))
+        return 184;
+    QElapsedTimer retryTime;
+    retryTime.start();
+    while (!retries && retryTime.elapsed() < 1000)
+        QApplication::processEvents();
+    if (retries != 1 || tabs->currentWidget()->property("pending").toBool())
+        return 185;
+    if (!arm(1))
+        return 186;
+    window.toggleConnection();
+    if (tabs->currentWidget()->property("pending").toBool() ||
+        tabs->currentWidget()->property("attempts").toInt() != 0 || !arm(2))
+        return 187;
+    retryTime.restart();
+    while (retryTime.elapsed() < 1200)
+        QApplication::processEvents();
+    if (retries != 1 || !tabs->currentWidget()->property("pending").toBool())
+        return 191;
+    original = window.current();
+    original["autoReconnect"] = true;
+    put(window.projects, original);
+    if (!window.applyProject(original, original, false, dialog.options, {}) ||
+        tabs->currentWidget()->property("pending").toBool() ||
+        tabs->currentWidget()->property("attempts").toInt() != 0)
+        return 188;
+    retryTime.restart();
+    while (retryTime.elapsed() < 1100)
+        QApplication::processEvents();
+    if (retries != 1 || !arm(1))
+        return 192;
+    tabs->tabCloseRequested(tabs->currentIndex());
+    if (!arm(1))
+        return 189;
     original = window.current();
     edited = original;
-    edited["folder"] = root.path();
+    edited["host"] = "changed.invalid";
+    edited["autoConnect"] = false;
     edited["groupId"] = groupId(newGroup);
     edited["group"] = str(newGroup, "group");
     answer = QMessageBox::Yes;
     seen = false;
     guard.start(10);
     if (!window.applyProject(original, edited, false, dialog.options, newGroup) || !seen ||
-        window.terminals.value(key) == tabs || window.current()["folder"] != root.path() ||
+        window.terminals.value(key) == tabs || window.current()["host"] != "changed.invalid" ||
         window.definitions("projects").last()["groupId"] != groupId(newGroup))
         return 183;
     guard.stop();
+    retryTime.restart();
+    while (retryTime.elapsed() < 1200)
+        QApplication::processEvents();
+    if (retries != 1)
+        return 190;
     window.projects.append(Obj{{"id", "keep"}, {"name", "Keep"}, {"folder", root.path()}});
     window.cards = Arr{Obj{{"id", "owned"}, {"pid", key}}, Obj{{"id", "keep"}, {"pid", "keep"}}};
     window.setGroups("cards", Arr{Obj{{"groupId", "owned"}, {"pid", key}},

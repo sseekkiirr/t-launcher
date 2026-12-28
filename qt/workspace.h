@@ -598,11 +598,10 @@ class Workspace : public QWidget {
             if (!delay)
                 return;
             plugState(tabs, page);
-            QTimer::singleShot(delay * 1000, terminal, [=] {
-                if (!page->property("pending").toBool() || tabs->indexOf(page) < 0 ||
+            session::scheduleReconnect(terminal, page, delay, [=] {
+                if (service->isStopping() || tabs->indexOf(page) < 0 ||
                     terminals.value(uid) != tabs || page->currentWidget() != terminal)
                     return;
-                page->setProperty("pending", false);
                 plugState(tabs, page);
                 if (!find(projects, uid)["autoReconnect"].toBool())
                     return;
@@ -724,6 +723,7 @@ class Workspace : public QWidget {
         connect(tabs, &QTabWidget::currentChanged, this, [=](int i) { launch(tabs, i); });
         connect(tabs, &QTabWidget::tabCloseRequested, this, [=](int i) {
             auto page = tabs->widget(i);
+            session::cancelReconnect(page);
             tabs->removeTab(i);
             updateStatus(tabs);
             page->deleteLater();
@@ -812,9 +812,7 @@ class Workspace : public QWidget {
     void toggleConnection() {
         auto tabs = terminals.value(active);
         auto page = static_cast<QStackedWidget *>(tabs->currentWidget());
-        page->setProperty("attempts", 0);
-        if (page->property("pending").toBool()) {
-            page->setProperty("pending", false);
+        if (session::cancelReconnect(page)) {
             plugState(tabs, page);
             return;
         }
@@ -841,7 +839,7 @@ class Workspace : public QWidget {
         auto page = static_cast<QStackedWidget *>(t->widget(index));
         if (page->currentWidget()->property("closed").toBool())
             session::removeTerminal(page);
-        page->setProperty("attempts", 0);
+        session::cancelReconnect(page);
         launch(t, index, true);
     }
     void activate(QString key, bool enabled = false, bool autoConnect = true) {
@@ -911,6 +909,11 @@ class Workspace : public QWidget {
                                  "системному хранилищу. В Linux нужен secret-tool.");
             return false;
         }
+        if ((changes.resetSessions || !item["autoReconnect"].toBool()) && terminals.contains(uid)) {
+            auto t = terminals[uid];
+            for (int i = 0; i < t->count(); ++i)
+                session::cancelReconnect(t->widget(i));
+        }
         if (changes.resetSessions && terminals.contains(uid)) {
             auto old = terminals.take(uid);
             sessions->removeWidget(old);
@@ -954,11 +957,6 @@ class Workspace : public QWidget {
             setGroups("projects", groups);
         }
         put(projects, item, remove);
-        if (!item["autoReconnect"].toBool() && terminals.contains(uid)) {
-            auto t = terminals[uid];
-            for (int i = 0; i < t->count(); ++i)
-                t->widget(i)->setProperty("pending", false);
-        }
         themes();
         bindKeys();
         activate(remove ? projects.first()["id"].toString() : uid,

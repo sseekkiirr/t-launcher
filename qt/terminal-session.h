@@ -66,6 +66,32 @@ inline Terminal *start(QWidget *parent, const Obj &p, QWidget *page, const QStri
     return terminal;
 }
 
+inline bool cancelReconnect(QWidget *page) {
+    const bool pending = page->property("pending").toBool();
+    for (auto timer : page->findChildren<QTimer *>("sshReconnect")) {
+        timer->stop();
+        timer->deleteLater();
+    }
+    page->setProperty("pending", false);
+    page->setProperty("attempts", 0);
+    return pending;
+}
+
+inline void scheduleReconnect(Terminal *terminal, QWidget *page, int delay,
+                              std::function<void()> retry) {
+    auto timer = new QTimer(terminal);
+    timer->setObjectName("sshReconnect");
+    timer->setSingleShot(true);
+    QObject::connect(timer, &QTimer::timeout, timer, [=] {
+        timer->deleteLater();
+        if (!page->property("pending").toBool())
+            return;
+        page->setProperty("pending", false);
+        retry();
+    });
+    timer->start(delay * 1000);
+}
+
 inline int handleSshExit(Terminal *terminal, QWidget *page, bool enabled) {
     bool lost = terminal->connected.isValid();
     auto status = terminal->exitCode();
