@@ -85,7 +85,9 @@ def linux(root, archive):
     deb = root/'deb'
     app = deb/'opt'/name
     app.mkdir(parents=True)
-    shutil.copy2(build/'terminal', app/name)
+    binary = app/'t-launcher'
+    shutil.copy2(build/'terminal', binary)
+    shutil.copy2('qt/t-launcher-qt', app/name)
     shutil.copy2(build/'tl-files', app)
     licenses(app)
     libs = app/'lib'
@@ -98,12 +100,12 @@ def linux(root, archive):
             dest = plugins/lib.parent.name
             dest.mkdir(parents=True, exist_ok=True)
             shutil.copy2(lib, dest)
-    for f in [app/name, app/'tl-files', *plugins.rglob('*.so')]:
+    for f in [binary, app/'tl-files', *plugins.rglob('*.so')]:
         deps = subprocess.check_output(['ldd', f], text=True)
         for library, source in re.findall(r'(\S+) => (/\S+) ', deps):
             if library.startswith(('libQt6', 'libicu')) and not (libs/library).exists():
                 shutil.copyfile(source, libs/library)
-    for f in (app/name, app/'tl-files'):
+    for f in (binary, app/'tl-files'):
         run('patchelf', '--set-rpath', '$ORIGIN/lib', f)
     for f in libs.iterdir():
         run('patchelf', '--set-rpath', '$ORIGIN', f)
@@ -133,11 +135,12 @@ Description: Native Qt terminal, command manager and SFTP client
     env = dict(os.environ, PATH='/usr/bin:/bin', SHELL='/bin/bash')
     for k in ('LD_LIBRARY_PATH', 'QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH'):
         env.pop(k, None)
-    for f in [target/name, target/'tl-files', *target.glob('plugins/*/*.so')]:
+    for f in [target/'t-launcher', target/'tl-files', *target.glob('plugins/*/*.so')]:
         report = subprocess.check_output(['ldd', f], text=True, env=env)
         if 'not found' in report:
             raise RuntimeError(str(f) + ' ' + ', '.join(x.strip() for x in report.splitlines() if 'not found' in x))
     run('xvfb-run', '-a', target/name, '--ui-check', env=env)
+    run('xvfb-run', '-a', sys.executable, 'qt/test-restart.py', target/name, env=env)
 
 
 def main(root):

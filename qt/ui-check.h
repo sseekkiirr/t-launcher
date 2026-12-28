@@ -13,6 +13,16 @@ inline int ui::Workspace::check() {
     auto terminal = dynamic_cast<Terminal *>(page->currentWidget());
     if (!terminal)
         return 11;
+    terminal->history.append(QList<VTermScreenCell>{VTermScreenCell{}});
+    auto blank=terminal->bufferCell(terminal->history.size()-1,terminal->cols-1);
+    terminal->history.removeLast();
+    if (!VTERM_COLOR_IS_DEFAULT_FG(&blank.fg) || !VTERM_COLOR_IS_DEFAULT_BG(&blank.bg))
+        return 90;
+    VTermColor fg, bg;
+    vterm_state_get_default_colors(vterm_obtain_state(terminal->vt),&fg,&bg);
+    if (terminal->color(bg)!=terminal->bgDefault || bg.rgb.red!=terminal->bgDefault.red() ||
+        bg.rgb.green!=terminal->bgDefault.green() || bg.rgb.blue!=terminal->bgDefault.blue())
+        return 91;
     QElapsedTimer wait;
     wait.start();
 #ifdef Q_OS_WIN

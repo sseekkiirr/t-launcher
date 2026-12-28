@@ -31,7 +31,7 @@ inline QString installTarget() {
         exe.endsWith("/t-launcher/t-launcher.exe", Qt::CaseInsensitive))
         return QFileInfo(exe).absolutePath();
 #else
-    if (exe == "/opt/t-launcher-qt/t-launcher-qt")
+    if (exe == "/opt/t-launcher-qt/t-launcher" || exe == "/opt/t-launcher-qt/t-launcher-qt")
         return exe;
 #endif
     return {};

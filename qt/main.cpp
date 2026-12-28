@@ -95,9 +95,13 @@ class Terminal : public QWidget {
         return bufferCell(firstRow()+r,c);
     }
     VTermScreenCell bufferCell(int r,int c) const {
-        if (r<history.size()) return history.at(r).value(c);
-        r-=int(history.size());
+        if (r<history.size() && c<history.at(r).size()) return history.at(r).at(c);
         VTermScreenCell result{};
+        result.width=1;
+        result.fg.type=VTERM_COLOR_DEFAULT_FG;
+        result.bg.type=VTERM_COLOR_DEFAULT_BG;
+        if (r<history.size()) return result;
+        r-=int(history.size());
         vterm_screen_get_cell(screen,{r,c},&result);
         return result;
     }
@@ -146,6 +150,7 @@ class Terminal : public QWidget {
         rows=qMax(2,contentsRect().height()/ch);
         offset=0;
         vterm_set_size(vt,rows,cols);
+        vterm_screen_flush_damage(screen);
         pty.resize(cols,rows);
         update();
     }
@@ -277,6 +282,10 @@ public:
         selection=QColor(t["selection"].toString());caret=QColor(t["cursor"].toString(ui::accent));caret.setAlpha(165);
         ansi.clear();
         for(auto v:ui::colors("terminal",name,"ansi"))ansi.append(QColor(v));
+        VTermColor fg, bg;
+        vterm_color_rgb(&fg,fgDefault.red(),fgDefault.green(),fgDefault.blue());
+        vterm_color_rgb(&bg,bgDefault.red(),bgDefault.green(),bgDefault.blue());
+        vterm_screen_set_default_colors(screen,&fg,&bg);
         setProperty("terminalTheme",t["id"].toString());
         update();
     }

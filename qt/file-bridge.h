@@ -89,8 +89,22 @@ class FileBridge : public QObject {
     FileBridge(QWidget *owner, QString dir)
         : QObject(owner), lock(dir + "/transfers.lock"), window(owner) {
         lock.setStaleLockTime(0);
-        if (!lock.tryLock())
-            throw std::runtime_error("Очередь уже открыта в другом окне.");
+        if (!lock.tryLock()) {
+            QString problem;
+            if (lock.error() == QLockFile::LockFailedError) {
+                qint64 pid = 0;
+                QString host, application;
+                problem = QString("Очередь уже открыта в другом окне.\nЕсли приложение только что "
+                                  "закрыто, дождитесь завершения файловой службы (до %1 с) "
+                                  "и повторите запуск.").arg(stopTimeout / 1000);
+                if (lock.getLockInfo(&pid, &host, &application))
+                    problem += QString("\nПроцесс: %1 · PID: %2 · компьютер: %3")
+                                   .arg(application).arg(pid).arg(host);
+            } else {
+                problem = "Не удалось создать блокировку очереди. Проверьте права доступа и свободное место.";
+            }
+            throw std::runtime_error((problem + "\n" + dir + "/transfers.lock").toStdString());
+        }
         connect(&worker, &QProcess::readyReadStandardOutput, this, [this] {
             buffer += worker.readAllStandardOutput();
             while (true) {

@@ -10,7 +10,7 @@
 
 - **macOS, Apple Silicon.** Распакуйте внутренний ZIP и перенесите `t-launcher Qt.app` в доступную для записи папку приложений. Подпись локальная, без нотариального заверения Apple.
 - **Windows x64.** Распакуйте внутренний ZIP целиком. Сохраните имя папки `t-launcher-qt` и запускайте из неё `t-launcher-qt.exe`. В этой папке должны находиться только файлы приложения. Цифровой подписи Windows нет.
-- **Linux amd64.** Установите DEB через системный менеджер пакетов. Для Ubuntu из папки с одним скачанным пакетом подойдёт `sudo apt install ./t-launcher-qt-*-linux-x64.deb`. Команда запуска — `t-launcher-qt`. На Wayland требуется XWayland.
+- **Linux amd64.** Установите DEB через системный менеджер пакетов. Для Ubuntu из папки с одним скачанным пакетом подойдёт `sudo apt install ./t-launcher-qt-*-linux-x64.deb`. Команда запуска — `t-launcher-qt`, имя процесса — `t-launcher`. На Wayland требуется XWayland.
 
 ## Переход с Electron
 

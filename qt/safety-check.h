@@ -1,6 +1,21 @@
 #pragma once
 
 inline int ui::Workspace::checkSafety() {
+    try {
+        FileBridge duplicate(this, QFileInfo(file).absolutePath());
+        return 174;
+    } catch (const std::runtime_error &error) {
+        if (!QString::fromUtf8(error.what()).contains(
+                QString("PID: %1").arg(QCoreApplication::applicationPid())))
+            return 175;
+    }
+    try {
+        FileBridge invalid(this, file + "/missing");
+        return 176;
+    } catch (const std::runtime_error &error) {
+        if (!QString::fromUtf8(error.what()).contains("Не удалось создать блокировку"))
+            return 177;
+    }
     const QByteArray url = "\033]7;file://host/my%20folder\033\\";
     const QByteArray raw = "\033]7;file://t-launcher/my #folder\007";
     for (const auto &message : {url, raw}) {
