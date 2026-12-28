@@ -4,6 +4,7 @@
 #include "electron-import.h"
 #include "ssh-errors.h"
 #include "project-options.h"
+#include "profile.h"
 #include "transfers.h"
 
 namespace ui {
@@ -356,86 +357,34 @@ class Workspace : public QWidget {
         g[kind] = values;
         db["groups"] = g;
     }
-    void load(QString path) {
-        QFile f(path);
-        if (f.open(QFile::ReadOnly)) {
-            db = QJsonDocument::fromJson(f.readAll()).object();
-            projects = db["projects"].toArray();
-            cards = db["cards"].toArray();
-            for (int i = 0; i < cards.size(); ++i) {
-                auto card = cards.at(i).toObject();
-                card.remove("validateSudo");
-                cards[i] = card;
-            }
-            if (projects.isEmpty() || !db["cards"].isArray())
-                throw std::runtime_error("Invalid projects.json");
-            for (int i = 0; i < projects.size(); ++i) {
-                auto p = projects.at(i).toObject();
-                p.remove("secret");
-                p.remove("password");
-                p.remove("auto");
-                p.remove("useSudo");
-                projects[i] = p;
-            }
-        } else if (f.exists())
-            throw std::runtime_error("Cannot read projects.json");
-        else {
-            projects.append(Obj{{"id", "mac"}, {"name", "Мой компьютер"}, {"folder", "~"}});
-            auto add = [&](QString title, QString desc, QString code, QString glyph, bool local) {
-                cards.append(Obj{{"id", id()},
-                                 {"name", title},
-                                 {"desc", desc},
-                                 {"code", code},
-                                 {"icon", glyph},
-                                 {"pid", local ? "mac" : ""}});
-            };
-            add("Текущая папка", "Показать полный путь", "pwd", "Folder", true);
-#ifdef Q_OS_WIN
-            add("Содержимое папки", "Включая скрытые файлы", "Get-ChildItem -Force", "Files", true);
-            add("Свободное место", "Проверить место на диске", "Get-PSDrive -PSProvider FileSystem",
-                "HardDrive", true);
-#else
-            add("Содержимое папки", "Включая скрытые файлы", "ls -lah", "Files", true);
-            add("Свободное место", "Проверить место на диске", "df -h .", "HardDrive", false);
-            add("Система", "Узнать версию ядра", "uname -a", "Monitor", false);
-#endif
-        }
-        for (QString kind : {"projects", "cards"}) {
-            auto list = definitions(kind);
-            for (auto item : kind == "projects" ? projects : cards) {
-                auto g = item.toObject();
-                QString key = groupId(g);
-                if (key.isEmpty())
-                    continue;
-                bool exists = false;
-                for (auto other : list)
-                    if (groupId(other.toObject()) == key)
-                        exists = true;
-                if (!exists)
-                    list.append(Obj{{"group", g["group"]},
-                                    {"groupId", key},
-                                    {"pid", g["pid"]},
-                                    {"groupColor", g["groupColor"]}});
-            }
-            setGroups(kind, list);
-        }
-    }
-    void save() {
+    bool save(bool closing = false) {
         if (loading || active.isEmpty())
-            return;
+            return true;
         service->sync(projects);
         db["active"] = active;
         db["projects"] = projects;
         db["cards"] = cards;
         db["outer"] = QString::fromLatin1(outer->saveState().toBase64());
-        QSaveFile out(file);
-        auto bytes = QJsonDocument(db).toJson();
-        if (!out.open(QFile::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit())
-            QMessageBox::warning(this, "t-launcher", "Не удалось сохранить настройки в " + file);
+        while (!writeProfile(file, db)) {
+            const auto message = "Не удалось сохранить настройки в " + file;
+            if (!closing) {
+                QMessageBox::warning(this, "t-launcher", message);
+                return false;
+            }
+            const auto choice = QMessageBox::warning(
+                this, "t-launcher", message + "\nПри выходе без сохранения изменения будут потеряны.",
+                QMessageBox::Retry | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel);
+            if (choice != QMessageBox::Retry)
+                return choice == QMessageBox::Discard;
+        }
+        return true;
     }
-    void closeEvent(QCloseEvent *) override {
+    void closeEvent(QCloseEvent *event) override {
         remember();
-        save();
+        if (!save(true)) {
+            event->ignore();
+            return;
+        }
         service->shutdown();
     }
     void remember() {
@@ -2010,7 +1959,9 @@ class Workspace : public QWidget {
                 throw std::runtime_error(error.toStdString());
             }
         }
-        load(file);
+        db = readProfile(file);
+        projects = db["projects"].toArray();
+        cards = db["cards"].toArray();
         if (declined)
             db["electronImported"] = true;
         apply(str(db, "accent"), str(db, "commandSyntaxTheme"));

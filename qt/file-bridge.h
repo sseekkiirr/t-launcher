@@ -6,6 +6,7 @@ class FileBridge : public QObject {
     QProcess worker;
     QLockFile lock;
     QByteArray buffer;
+    QJsonValue sentProjects; // Null until the first snapshot, even if it is empty.
     int serial = 0;
     bool stopping = false;
     using Reply = std::function<void(Obj, QString)>;
@@ -108,7 +109,7 @@ class FileBridge : public QObject {
         if (!worker.waitForStarted(5000))
             throw std::runtime_error("Не удалось запустить файловую службу.");
     }
-    void sync(Arr projects) {
+    bool sync(const Arr &projects) {
         Arr endpoints;
         for (auto v : projects) {
             Obj p;
@@ -116,20 +117,27 @@ class FileBridge : public QObject {
                 p[key] = v.toObject()[key];
             endpoints.append(p);
         }
-        call("projects", endpoints);
+        if (sentProjects == endpoints || !call("projects", endpoints))
+            return false;
+        sentProjects = endpoints;
+        return true;
     }
-    void call(QString method, Arr args = {}, Reply callback = {}) {
+    bool call(QString method, Arr args = {}, Reply callback = {}) {
         if (stopping || worker.state() == QProcess::NotRunning) {
             if (callback)
                 callback({}, "Файловый процесс остановлен");
-            return;
+            return false;
         }
         int request = ++serial;
         if (callback)
             replies.insert(request, callback);
-        worker.write(QJsonDocument(Obj{{"id", request}, {"method", method}, {"args", args}})
-                         .toJson(QJsonDocument::Compact) +
-                     "\n");
+        const auto message = QJsonDocument(Obj{{"id", request}, {"method", method}, {"args", args}})
+                                 .toJson(QJsonDocument::Compact) + '\n';
+        if (worker.write(message) == message.size())
+            return true;
+        if (callback)
+            replies.take(request)({}, "Не удалось отправить запрос файловому процессу");
+        return false;
     }
     void shutdown() {
         if (stopping)

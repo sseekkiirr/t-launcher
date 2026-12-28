@@ -508,6 +508,7 @@ class DialogLabels final : public QObject {
         static const QMap<B::StandardButton, QString> captions{
             {B::Yes, "Да"}, {B::No, "Нет"}, {B::Ok, "ОК"}, {B::Cancel, "Отмена"},
             {B::Save, "Сохранить"}, {B::Open, "Открыть"}, {B::Close, "Закрыть"},
+            {B::Discard, "Выйти без сохранения"},
             {B::Apply, "Применить"}, {B::Retry, "Повторить"}, {B::Reset, "Сбросить"}};
         for (auto button : box->buttons()) {
             button->setIcon({});

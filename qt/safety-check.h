@@ -8,6 +8,11 @@ inline int ui::Workspace::checkSafety() {
                         {"qtTabs", Arr{Obj{{"name", "Server"}, {"local", false}}, "Legacy"}}});
     cards = Arr{Obj{{"id", "test"}, {"pid", key}, {"name", "Test"}, {"code", "echo test"}}};
     activate(key);
+    auto changed = current();
+    changed["port"] = "2222";
+    if (service->sync(projects) || !service->sync(Arr{changed}) ||
+        service->sync(Arr{changed}) || !service->sync({}) || !service->sync(projects))
+        return 159;
     for (bool left : {false, true}) {
         auto fixture = current();
         fixture["remoteLeft"] = left;
@@ -202,8 +207,23 @@ inline int ui::Workspace::checkSafety() {
     term->clearSelection();
     setTabName(tabs, 1, "SSH 1");
     remember();
-    save();
-    service->shutdown();
+    const auto original = file;
+    file = QFileInfo(file).absolutePath();
+    QCloseEvent closing;
+    if (!dialog(QMessageBox::Cancel, [&] { closeEvent(&closing); }) || closing.isAccepted() ||
+        !service->sync({}) || !service->sync(projects))
+        return 160;
+    db["unknownField"] = "preserved";
+    if (!dialog(QMessageBox::Retry, [&] {
+            QTimer::singleShot(0, this, [&] { file = original; });
+            save(true);
+        }) || readProfile(original)["unknownField"] != "preserved")
+        return 161;
+    file = QFileInfo(original).absolutePath();
+    QCloseEvent discard;
+    if (!dialog(QMessageBox::Discard, [&] { closeEvent(&discard); }) || !discard.isAccepted())
+        return 162;
+    file = original;
     Workspace restored(QFileInfo(file).absolutePath(), true);
     auto saved = restored.terminals.value(key);
     if (!saved || saved->count() != 2 || saved->currentIndex() != 1 ||
