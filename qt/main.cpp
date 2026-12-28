@@ -537,6 +537,7 @@ class DialogLabels final : public QObject {
 };
 int main(int argc,char **argv) {
     QApplication app(argc,argv);
+    app.setApplicationDisplayName("t-launcher");
     QApplication::setAttribute(Qt::AA_DontShowIconsInMenus, false);
     DialogLabels labels;
     app.installEventFilter(&labels);

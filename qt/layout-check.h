@@ -381,10 +381,20 @@ inline int ui::Workspace::checkLayout() {
     normal.projects.append(Obj{{"id", "legacy"}, {"name", "Legacy"}, {"host", "example.invalid"},
                               {"qtTabs", Arr{Obj{{"local", false}, {"name", "Build"}},
                                              Obj{{"local", false}, {"name", "SSH 1"}}}}});
+    normal.search->setText("first query");
+    normal.filters->button(1)->setChecked(true);
     normal.activate("legacy");
     auto legacy = normal.terminals["legacy"];
     rename(legacy, 0, "");
     if (legacy->tabText(0) != "SSH 2" || legacy->tabText(1) != "SSH 1")
         return 98;
+    normal.search->setText("legacy query");
+    normal.filters->button(2)->setChecked(true);
+    normal.activate(first);
+    if (normal.search->text() != "first query" || normal.filters->checkedId() != 1)
+        return 164;
+    normal.activate("legacy");
+    if (normal.search->text() != "legacy query" || normal.filters->checkedId() != 2)
+        return 165;
     return 0;
 }

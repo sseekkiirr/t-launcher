@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=t-launcher Qt
+Name=t-launcher
 Exec=t-launcher-qt
 Icon=t-launcher-qt
 Terminal=false

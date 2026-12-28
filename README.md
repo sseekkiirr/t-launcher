@@ -69,7 +69,7 @@
 Для выпуска создайте локальный тег на нужном коммите и запустите скрипт из корня репозитория. Подставьте новую версию вместо X.Y.Z.
 
 ```sh
-git tag -a vX.Y.Z -m "t-launcher Qt X.Y.Z"
+git tag -a vX.Y.Z -m "t-launcher X.Y.Z"
 qt/release-mac.sh vX.Y.Z
 ```
 

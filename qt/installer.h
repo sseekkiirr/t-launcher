@@ -303,7 +303,7 @@ class Installer : public QDialog {
           archive(stage.filePath("update.zip"))
 #endif
     {
-        setWindowTitle("Обновление t-launcher Qt");
+        setWindowTitle("Обновление t-launcher");
         setMinimumWidth(410);
         auto box = new QVBoxLayout(this);
         status->setWordWrap(true);

@@ -75,7 +75,7 @@ bool credential(QString id, QString operation, QByteArray &secret) {
     if (operation == "get")
         args << "lookup";
     else if (operation == "set")
-        args << "store" << "--label=t-launcher Qt sudo";
+        args << "store" << "--label=t-launcher sudo";
     else
         args << "clear";
     args << "application" << "t-launcher-qt" << "project" << id;

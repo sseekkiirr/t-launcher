@@ -146,6 +146,6 @@ jobs:
             [[ "$(printf '%s\n' "$latest" "$tag" | sort -V | tail -1)" == "$tag" ]]
           fi
           gh release create "$tag" --verify-tag --draft --generate-notes \
-            --title "t-launcher Qt $version" \
+            --title "t-launcher $version" \
             "${assets[@]}" SHA256SUMS
           gh release edit "$tag" --draft=false --latest

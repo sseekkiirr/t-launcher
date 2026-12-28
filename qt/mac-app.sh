@@ -8,7 +8,7 @@ grep -q '^TL_CHECK:BOOL=OFF$' "$build/CMakeCache.txt"
 root="${TL_STAGE_ROOT:-$PWD/release}"
 mkdir -p "$root"
 stage="$(mktemp -d "$root/qt-package-XXXXXX")"
-bundle="$stage/t-launcher Qt.app"
+bundle="$stage/t-launcher.app"
 contents="$bundle/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$build/terminal" "$contents/MacOS/t-launcher-qt"
@@ -20,7 +20,8 @@ cp packaging/rocket.icns "$contents/Resources/"
 cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>t-launcher Qt</string>
+<key>CFBundleName</key><string>t-launcher</string>
+<key>CFBundleDisplayName</key><string>t-launcher</string>
 <key>CFBundleExecutable</key><string>t-launcher-qt</string>
 <key>CFBundleIdentifier</key><string>local.t-launcher.qt</string>
 <key>CFBundlePackageType</key><string>APPL</string>

@@ -144,6 +144,8 @@ def main(root):
     if sys.platform == 'darwin':
         bundle = Path(subprocess.check_output(['qt/mac-app.sh', build], text=True, env=dict(os.environ, TL_STAGE_ROOT=str(root))).strip().splitlines()[-1])
         archive = output/f'{name}-{version}-macos-arm64.zip'
+        # Existing macOS updaters require this exact directory inside the ZIP.
+        bundle = bundle.rename(bundle.with_name('t-launcher Qt.app'))
         run('ditto', '-c', '-k', '--keepParent', bundle, archive)
     elif sys.platform == 'win32':
         folder = root/name

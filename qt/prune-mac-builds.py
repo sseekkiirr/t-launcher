@@ -14,7 +14,9 @@ def prune(root):
         if (stage.is_symlink() or not stage.is_dir()
                 or not re.fullmatch(r"qt-package-[A-Za-z0-9]{6}", stage.name)):
             continue
-        app = stage / "t-launcher Qt.app"
+        app = stage / "t-launcher.app"
+        if not app.exists():
+            app = stage / "t-launcher Qt.app"
         marker = stage / ".verified"
         if app.is_symlink() or marker.is_symlink() or not marker.is_file():
             continue

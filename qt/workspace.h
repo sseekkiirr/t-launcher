@@ -954,16 +954,7 @@ class Workspace : public QWidget {
         }
         return onlyLocal ? tabs->count() : target;
     }
-    void activate(QString key, bool enabled = false, bool autoConnect = true) {
-        if (find(projects, key).isEmpty())
-            return;
-        bool entering = key != active || !terminals.contains(key);
-        if (terminals.contains(active))
-            commandViews[active] = {search->text(), selected, expanded, filters->checkedId()};
-        remember();
-        loading = true;
-        active = key;
-        auto p = current();
+    QTabWidget *restoreProjectView(const Obj &p) {
         heading->setText(str(p, "name"));
         address->setText((str(p, "host").isEmpty() ? "Локальный" : str(p, "host")) + " · " +
                          str(p, "folder"));
@@ -984,15 +975,16 @@ class Workspace : public QWidget {
             if (width > 0)
                 horizontal->setSizes({qBound(132, width, 4096), 840});
         }
-        auto view = commandViews.value(key);
-        if (!commandViews.contains(key) && p["rememberLayout"].toBool())
+        auto view = commandViews.value(active);
+        if (!commandViews.contains(active) && p["rememberLayout"].toBool())
             view.group = str(p, "qtGroup");
         selected = view.group;
         expanded = view.card;
         filters->button(view.filter)->setChecked(true);
         search->setText(view.query);
-        loading = false;
-        service->sync(projects);
+        return t;
+    }
+    void restoreProjectPage(const Obj &p) {
         if (descriptionViews.contains(active))
             showDescription();
         else if (queueViews.contains(active) || (!exploring.contains(active) &&
@@ -1002,24 +994,41 @@ class Workspace : public QWidget {
             showQueue();
         } else
             showFiles(exploring.value(active, p["rememberLayout"].toBool() && p["qtExploring"].toBool()));
+    }
+    void autoConnectTab(QTabWidget *t) {
+        const int index = autoTarget(t);
+        if (index < 0)
+            return;
+        if (index == t->count())
+            addTab(t, {}, {}, false, false);
+        auto page = static_cast<QStackedWidget *>(t->widget(index));
+        if (page->currentWidget()->property("closed").toBool()) {
+            auto old = page->currentWidget();
+            page->removeWidget(old);
+            old->deleteLater();
+        }
+        page->setProperty("attempts", 0);
+        launch(t, index, true);
+    }
+    void activate(QString key, bool enabled = false, bool autoConnect = true) {
+        if (find(projects, key).isEmpty())
+            return;
+        bool entering = key != active || !terminals.contains(key);
+        if (terminals.contains(active))
+            commandViews[active] = {search->text(), selected, expanded, filters->checkedId()};
+        remember();
+        loading = true;
+        active = key;
+        auto p = current();
+        auto t = restoreProjectView(p);
+        loading = false;
+        service->sync(projects);
+        restoreProjectPage(p);
         refresh();
         layoutMode(t->property("terminalMode").toString(), true);
         launch(t, t->currentIndex());
-        if (autoConnect && (entering || enabled) && p["autoConnect"].toBool() && !str(p, "host").isEmpty()) {
-            int index = autoTarget(t);
-            if (index == t->count())
-                addTab(t, {}, {}, false, false);
-            if (index >= 0) {
-                auto page = static_cast<QStackedWidget *>(t->widget(index));
-                if (page->currentWidget()->property("closed").toBool()) {
-                    auto old = page->currentWidget();
-                    page->removeWidget(old);
-                    old->deleteLater();
-                }
-                page->setProperty("attempts", 0);
-                launch(t, index, true);
-            }
-        }
+        if (autoConnect && (entering || enabled) && p["autoConnect"].toBool() && !str(p, "host").isEmpty())
+            autoConnectTab(t);
         save();
     }
     static bool localInRemoteProject(const Obj &project, QWidget *page) {

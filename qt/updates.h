@@ -186,7 +186,7 @@ inline void aboutQtBuild(QWidget *parent, bool automatic, std::function<void(boo
     auto body = new QVBoxLayout(&dialog);
     body->setContentsMargins(24, 22, 24, 22);
     body->setSpacing(14);
-    body->addWidget(label("t-launcher · Qt", "heading"));
+    body->addWidget(label("t-launcher", "heading"));
     body->addWidget(label("Версия " + QString::fromUtf8(TL_RELEASE) + " · сборка " +
                               QString::fromUtf8(TL_VERSION) + " · Qt " + QString(qVersion()) +
                               " · " + QSysInfo::prettyProductName() + " · " +
@@ -227,7 +227,7 @@ inline void aboutQtBuild(QWidget *parent, bool automatic, std::function<void(boo
         auto target = installTarget();
         if (target.isEmpty() || selected->package.isEmpty())
             return;
-        auto question = "Установить t-launcher Qt " + selected->version +
+        auto question = "Установить t-launcher " + selected->version +
                         " и перезапустить?\n"
                         "Открытые сеансы терминала завершатся. Очередь передач сохранится.\n";
 #ifdef Q_OS_LINUX

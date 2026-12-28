@@ -47,7 +47,7 @@ swap() {
 }
 if ! swap "$@"; then
     if [ "$6" != check ]; then
-        /usr/bin/osascript -e 'display alert "t-launcher Qt" message "Не удалось установить обновление. Проверьте предыдущую версию рядом с приложением."'
+        /usr/bin/osascript -e 'display alert "t-launcher" message "Не удалось установить обновление. Проверьте предыдущую версию рядом с приложением."'
     fi
     exit 1
 fi
