@@ -1,6 +1,18 @@
 #pragma once
 #include "preferences.h"
 namespace ui {
+struct ProjectChanges {
+    bool connectionChanged = false;
+    bool resetSessions, resetExplorer, resetLayout;
+    ProjectChanges(const Obj &before, const Obj &after, bool remove) {
+        for (auto key : {"host", "port", "key"})
+            connectionChanged |= before[key].toVariant().toString() != after[key].toVariant().toString();
+        resetSessions = remove || connectionChanged || str(before, "folder") != str(after, "folder");
+        resetExplorer = resetSessions || str(before, "localFolder") != str(after, "localFolder") ||
+                        before["remoteLeft"].toBool() != after["remoteLeft"].toBool();
+        resetLayout = resetSessions || !after["rememberLayout"].toBool();
+    }
+};
 struct ProjectOptions {
     QComboBox *connection = nullptr, *palette = nullptr;
     QCheckBox *retry = nullptr, *clear = nullptr;

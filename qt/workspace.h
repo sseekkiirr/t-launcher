@@ -897,6 +897,74 @@ class Workspace : public QWidget {
     QString removalConflict(QString kind, Obj item) const {
         return editor::removalConflict(definitions(kind), item);
     }
+    bool applyProject(const Obj &before, Obj item, bool remove, ProjectOptions &options,
+                      const Obj &newGroup) {
+        const auto uid = str(item, "id");
+        const ProjectChanges changes(before, item, remove);
+        if (changes.resetSessions && terminals.contains(uid) && !remove &&
+            QMessageBox::question(this, "Проект", "Закрыть сеансы проекта для смены подключения?") !=
+                QMessageBox::Yes)
+            return false;
+        if (!options.save(item, changes.connectionChanged, remove)) {
+            QMessageBox::warning(this, "sudo",
+                                 "Не удалось обновить пароль. Проверьте доступ к "
+                                 "системному хранилищу. В Linux нужен secret-tool.");
+            return false;
+        }
+        if (changes.resetSessions && terminals.contains(uid)) {
+            auto old = terminals.take(uid);
+            sessions->removeWidget(old);
+            old->deleteLater();
+        }
+        if (changes.resetExplorer) {
+            item.remove("qtExplorer");
+            if (auto e = explorers.take(uid)) {
+                pages->removeWidget(e);
+                e->deleteLater();
+            }
+        }
+        if (changes.resetLayout) {
+            item.remove("qtExplorer");
+            item.remove("qtExploring");
+            item.remove("qtQueue");
+            for (auto k : {"qtMode", "qtGroup", "qtHeight"})
+                item.remove(k);
+        }
+        if (changes.resetSessions) {
+            commandViews.remove(uid);
+            exploring.remove(uid);
+            queueViews.remove(uid);
+        }
+        if (remove) {
+            descriptionViews.remove(uid);
+            if (auto page = descriptions.take(uid))
+                page->deleteLater();
+            for (int i = cards.size() - 1; i >= 0; --i)
+                if (cards.at(i)["pid"].toString() == uid)
+                    cards.removeAt(i);
+            Arr keep;
+            for (auto g : definitions("cards"))
+                if (g.toObject()["pid"].toString() != uid)
+                    keep.append(g);
+            setGroups("cards", keep);
+        }
+        if (!newGroup.isEmpty()) {
+            auto groups = definitions("projects");
+            groups.append(newGroup);
+            setGroups("projects", groups);
+        }
+        put(projects, item, remove);
+        if (!item["autoReconnect"].toBool() && terminals.contains(uid)) {
+            auto t = terminals[uid];
+            for (int i = 0; i < t->count(); ++i)
+                t->widget(i)->setProperty("pending", false);
+        }
+        themes();
+        bindKeys();
+        activate(remove ? projects.first()["id"].toString() : uid,
+                 !remove && !before["autoConnect"].toBool() && item["autoConnect"].toBool());
+        return true;
+    }
     void edit(QString kind, Obj item = {}, QString parent = {}, bool folder = false) {
         const bool project = kind == "projects";
         const bool fresh = folder ? groupId(item).isEmpty() : str(item, "id").isEmpty();
@@ -947,7 +1015,6 @@ class Workspace : public QWidget {
         } else {
             if (fresh)
                 item["id"] = id();
-            auto uid = str(item, "id");
             item["name"] = title;
             auto destination = group(kind, gid);
             bool creating = !d.remove && d.createGroup->isChecked();
@@ -956,13 +1023,6 @@ class Workspace : public QWidget {
                                   {"groupColor", d.newColor}, {"pid", d.scope}, {"parent", gid}};
                 gid = groupId(destination);
             }
-            auto commitGroup = [&] {
-                if (creating) {
-                    auto list = definitions(kind);
-                    list.append(destination);
-                    setGroups(kind, list);
-                }
-            };
             item["groupId"] = gid;
             item["group"] = str(destination, "group");
             item["groupColor"] = str(destination, "groupColor");
@@ -974,77 +1034,9 @@ class Workspace : public QWidget {
                 item["key"] = d.options.remote() ? d.key->text().trimmed() : QString();
                 item["autoConnect"] = d.automatic->isChecked() && !str(item, "host").isEmpty();
                 item["rememberLayout"] = d.rememberView->isChecked();
-                bool reset = d.remove;
-                for (QString k : {"host", "folder", "key", "port"})
-                    if (str(before, k) != str(item, k))
-                        reset = true;
-                if (reset && terminals.contains(uid)) {
-                    if (!d.remove &&
-                        QMessageBox::question(this, "Проект",
-                                              "Закрыть сеансы проекта для смены подключения?") !=
-                            QMessageBox::Yes)
-                        return;
-                }
-                bool changed = false;
-                for (auto k : {"host", "port", "key"})
-                    changed |= before[k].toVariant().toString() != item[k].toString();
-                if (!d.options.save(item, changed, d.remove)) {
-                    QMessageBox::warning(this, "sudo",
-                                         "Не удалось обновить пароль. Проверьте доступ к "
-                                         "системному хранилищу. В Linux нужен secret-tool.");
-                    return;
-                }
-                if (reset && terminals.contains(uid)) {
-                    auto old = terminals.take(uid);
-                    sessions->removeWidget(old);
-                    old->deleteLater();
-                }
                 item["localFolder"] = d.options.localFolder->text().trimmed();
                 item["remoteLeft"] = d.options.remoteLeft->isChecked();
-                if (reset || str(before, "localFolder") != str(item, "localFolder") ||
-                    before["remoteLeft"].toBool() != item["remoteLeft"].toBool()) {
-                    item.remove("qtExplorer");
-                    if (auto e = explorers.take(uid)) {
-                        pages->removeWidget(e);
-                        e->deleteLater();
-                    }
-                }
-                if (reset || !d.rememberView->isChecked()) {
-                    item.remove("qtExplorer");
-                    item.remove("qtExploring");
-                    item.remove("qtQueue");
-                    for (auto k : {"qtMode", "qtGroup", "qtHeight"})
-                        item.remove(k);
-                }
-                if (reset) {
-                    commandViews.remove(uid);
-                    exploring.remove(uid);
-                    queueViews.remove(uid);
-                }
-                if (d.remove) {
-                    descriptionViews.remove(uid);
-                    if (auto page = descriptions.take(uid))
-                        page->deleteLater();
-                    for (int i = cards.size() - 1; i >= 0; --i)
-                        if (cards.at(i)["pid"].toString() == uid)
-                            cards.removeAt(i);
-                    Arr keep;
-                    for (auto g : definitions("cards"))
-                        if (g.toObject()["pid"].toString() != uid)
-                            keep.append(g);
-                    setGroups("cards", keep);
-                }
-                commitGroup();
-                put(projects, item, d.remove);
-                if (!item["autoReconnect"].toBool() && terminals.contains(uid)) {
-                    auto t = terminals[uid];
-                    for (int i = 0; i < t->count(); ++i)
-                        t->widget(i)->setProperty("pending", false);
-                }
-                themes();
-                bindKeys();
-                activate(d.remove ? projects.first()["id"].toString() : uid,
-                         !d.remove && !before["autoConnect"].toBool() && item["autoConnect"].toBool());
+                applyProject(before, item, d.remove, d.options, creating ? destination : Obj{});
                 return;
             }
             item["code"] = d.code->toPlainText();
@@ -1053,7 +1045,11 @@ class Workspace : public QWidget {
             item["icon"] = d.glyph->currentText();
             item["pid"] = d.scope;
             item["color"] = d.color;
-            commitGroup();
+            if (creating) {
+                auto groups = definitions(kind);
+                groups.append(destination);
+                setGroups(kind, groups);
+            }
             put(cards, item, d.remove);
             selected = gid.isEmpty() && selected == ungrouped ? ungrouped : gid;
             if (!d.remove)
@@ -1839,6 +1835,7 @@ class Workspace : public QWidget {
     int checkTransferView();
     int checkLayout();
     int checkGroups();
+    int checkProjectChanges();
     int checkSafety();
     int check();
 };
@@ -1850,3 +1847,4 @@ using ui::Workspace;
 #include "layout-check.h"
 #include "transfer-view-check.h"
 #include "ui-check.h"
+#include "project-check.h"

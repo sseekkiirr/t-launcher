@@ -1,6 +1,8 @@
 #pragma once
 
 inline int ui::Workspace::checkGroups() {
+    if (const int result = checkProjectChanges())
+        return result;
     // Interact with actual dialogs on an isolated profile. Unexpected warnings fail the test.
     auto fill = [](QString title, QString newGroup = {}, bool cancel = false) {
         QTimer::singleShot(0, [=] {
@@ -43,8 +45,9 @@ inline int ui::Workspace::checkGroups() {
             }
             warning = true;
             box->reject();
+            // Let the warning's nested event loop finish before closing its parent.
             if (auto dialog = qobject_cast<QDialog *>(box->parentWidget()))
-                dialog->reject();
+                QTimer::singleShot(0, dialog, &QDialog::reject);
         }
     });
     guard.start(20);
