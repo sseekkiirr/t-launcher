@@ -1,14 +1,6 @@
 #pragma once
 #include "preferences.h"
 namespace ui {
-inline QString shellQuote(QString input) { return "'" + input.replace("'", "'\\''") + "'"; }
-inline QString shellDirectory(QString folder) {
-    if (folder.isEmpty() || folder == "~")
-        return "\"$HOME\"";
-    if (folder.startsWith("~/"))
-        return "\"$HOME\"/" + shellQuote(folder.mid(2));
-    return shellQuote(folder);
-}
 struct ProjectOptions {
     QComboBox *connection = nullptr, *palette = nullptr;
     QCheckBox *retry = nullptr, *clear = nullptr;

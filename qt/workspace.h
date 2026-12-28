@@ -2,7 +2,8 @@
 #include "explorer.h"
 #include "markdown.h"
 #include "electron-import.h"
-#include "ssh-errors.h"
+#include "terminal-tabs.h"
+#include "terminal-session.h"
 #include "project-options.h"
 #include "profile.h"
 #include "transfers.h"
@@ -392,17 +393,7 @@ class Workspace : public QWidget {
         if (p.isEmpty() || !terminals.contains(active))
             return;
         auto t = terminals[active];
-        Arr rows;
-        for (int i = 0; i < t->count(); ++i) {
-            auto page = t->widget(i);
-            Obj tab{{"name", page->property("customName").toString()},
-                    {"number", page->property("tabNumber").toInt()}};
-            auto local = t->widget(i)->property("local");
-            if (local.isValid())
-                tab["local"] = local.toBool();
-            rows.append(tab);
-        }
-        p["qtTabs"] = rows;
+        p["qtTabs"] = session::saveTabs(t);
         p["qtIndex"] = t->currentIndex();
         p["qtSidebar"] = QString::fromLatin1(horizontal->saveState().toBase64());
         p["qtHideGroups"] = hideGroups;
@@ -517,25 +508,6 @@ class Workspace : public QWidget {
                     : "Не удалось вставить пароль. Проверьте вкладку и повторите попытку.");
         });
     }
-    // Prefer a connecting session, then a live one, then an idle SSH tab.
-    static int sshTarget(QTabWidget *tabs) {
-        int best = -1, priority = 0;
-        for (int i = 0; tabs && i < tabs->count(); ++i) {
-            auto page = static_cast<QStackedWidget *>(tabs->widget(i));
-            auto local = page->property("local");
-            if (!local.isValid() || local.toBool())
-                continue;
-            auto term = dynamic_cast<Terminal *>(page->currentWidget());
-            int rank = term && !term->property("closed").toBool()
-                           ? (term->connected.isValid() ? 3 : 4)
-                           : (page->property("pending").toBool() ? 2 : 1);
-            if (rank > priority || (rank == priority && i == tabs->currentIndex())) {
-                best = i;
-                priority = rank;
-            }
-        }
-        return best;
-    }
     void connectionStatus(QTreeWidgetItem *item, QTabWidget *tabs) {
         auto control = static_cast<ConnectionButton *>(side->itemWidget(item, 1));
         if (!control) {
@@ -547,7 +519,7 @@ class Workspace : public QWidget {
                 auto tabs = terminals.value(key);
                 if (!tabs)
                     return;
-                int index = sshTarget(tabs);
+                int index = session::sshTarget(tabs);
                 if (index < 0)
                     addTab(tabs);
                 else
@@ -556,7 +528,7 @@ class Workspace : public QWidget {
             });
             side->setItemWidget(item, 1, control);
         }
-        int index = sshTarget(tabs);
+        int index = session::sshTarget(tabs);
         auto page = index < 0 ? nullptr : static_cast<QStackedWidget *>(tabs->widget(index));
         auto term = page ? dynamic_cast<Terminal *>(page->currentWidget()) : nullptr;
         bool live = term && !term->property("closed").toBool();
@@ -598,56 +570,9 @@ class Workspace : public QWidget {
         if (!page->property("local").isValid() || page->count() > 1 ||
             (!host.isEmpty() && !connectRemote))
             return;
-        auto folder = page->property("folder").toString();
-        if (folder.isEmpty())
-            folder = page->property("local").toBool() && !str(p, "host").isEmpty()
-                         ? str(p, "localFolder") : str(p, "folder");
-        QStringList args;
-        QString marker;
-        if (host.isEmpty()) {
-            if (folder.isEmpty() || folder == "~")
-                folder = QDir::homePath();
-            if (folder.startsWith("~/"))
-                folder = QDir::homePath() + folder.mid(1);
-            if (!QDir(folder).exists()) {
-                QMessageBox::warning(this, "Терминал", "Не найдена папка " + folder);
-                return;
-            }
-#ifdef Q_OS_WIN
-            args = {"powershell.exe", "-NoLogo", "-NoExit", "-Command",
-                    "$global:tlPrompt = $function:prompt; function global:prompt { "
-                    "if ($pwd.Provider.Name -eq 'FileSystem') { "
-                    "[Console]::Write(([char]27).ToString() + ']7;' + ([uri]$pwd.Path).AbsoluteUri + [char]7) }; "
-                    "& $global:tlPrompt }"};
-#else
-            args = {qEnvironmentVariable("SHELL", "/bin/sh"), "-l"};
-#endif
-        } else {
-            if (!host.contains(QRegularExpression("\\A(?!-)[a-zA-Z0-9_.@:-]+\\z")))
-                return;
-            args = {"ssh", "-tt", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=20"};
-            auto port = p["port"].toVariant().toString();
-            if (!port.isEmpty())
-                args << "-p" << port;
-            auto key = str(p, "key");
-            if (!key.isEmpty())
-                args << "-i" << key;
-            args << "--" << host;
-            marker = "777;" + id();
-            QString command = "cd -- " + shellDirectory(folder) + " || exit 72; ";
-            // Preserve any existing prompt hook. Bash runs this before each prompt.
-            command += "if [ -z \"$PROMPT_COMMAND\" ]; then export PROMPT_COMMAND=" +
-                       shellQuote("printf '\\033]7;file://t-launcher%s\\007' \"$PWD\"") + "; fi; ";
-            args << (command + "printf '\\033]" + marker +
-                     "\\007' && exec \"${SHELL:-/bin/sh}\" -i");
-            folder.clear();
-        }
-        auto terminal = new Terminal(args, folder);
-        terminal->lastDirectory = host.isEmpty() ? folder : page->property("folder").toString();
-        if (terminal->lastDirectory.isEmpty())
-            terminal->lastDirectory = str(p, "folder");
-        terminal->applyTheme(str(p, "terminalTheme"));
-        terminal->waiting = marker.toUtf8();
+        auto terminal = session::start(this, p, page, host);
+        if (!terminal)
+            return;
         terminal->onConnected = [=] { plugState(tabs, page); };
         terminal->setMinimumSize(1, 1);
         tabs->setTabIcon(i, {});
@@ -665,33 +590,11 @@ class Workspace : public QWidget {
                 terminal->setToolTip("Сеанс завершён. Откройте новую вкладку.");
                 return;
             }
-            bool lost = terminal->connected.isValid();
-            auto status = terminal->exitCode();
-            if (lost && status != 255) {
-                terminal->message("[SSH завершён]");
+            const bool reconnect = find(projects, uid)["autoReconnect"].toBool();
+            const int delay = session::handleSshExit(terminal, page, reconnect);
+            if (!delay)
                 return;
-            }
-            if (!lost && status == 72) {
-                terminal->message("[Не удалось открыть рабочую папку. Проверьте путь и права доступа.]");
-                return;
-            }
-            auto diagnosis = lost ? ssh::Diagnosis{"Связь прервана. Проверьте сеть и VPN.", true}
-                                  : ssh::diagnose(QString::fromUtf8(terminal->received));
-            if (diagnosis.hint.isEmpty())
-                diagnosis.hint = "Не удалось открыть сеанс. Проверьте сообщение SSH выше.";
-            terminal->message(QString("[SSH · код %1 · %2]").arg(status).arg(diagnosis.hint));
-            int attempts = page->property("attempts").toInt();
-            if (lost && terminal->connected.elapsed() >= 30000)
-                attempts = 0;
-            if (!find(projects, uid)["autoReconnect"].toBool() || attempts >= 3 ||
-                status != 255 || !diagnosis.network || (!lost && !attempts))
-                return;
-            int delay = 3 << attempts;
-            page->setProperty("attempts", attempts + 1);
-            page->setProperty("pending", true);
             plugState(tabs, page);
-            terminal->message(
-                QString("[Переподключение через %1 с · %2/3]").arg(delay).arg(attempts + 1));
             QTimer::singleShot(delay * 1000, terminal, [=] {
                 if (!page->property("pending").toBool() || tabs->indexOf(page) < 0 ||
                     terminals.value(uid) != tabs || page->currentWidget() != terminal)
@@ -700,51 +603,19 @@ class Workspace : public QWidget {
                 plugState(tabs, page);
                 if (!find(projects, uid)["autoReconnect"].toBool())
                     return;
-                page->removeWidget(terminal);
-                terminal->deleteLater();
+                session::removeTerminal(page);
                 launch(tabs, tabs->indexOf(page), true, true);
             });
         };
         if (tabs == sessions->currentWidget() && page == tabs->currentWidget() && !retry)
             terminal->setFocus();
     }
-    static QString tabPrefix(bool remote, QVariant local) {
-        return !local.isValid() ? "Вкладка " : remote && !local.toBool() ? "SSH " : "Терминал ";
-    }
-    static int nextNumber(QTabWidget *tabs) {
-        QSet<int> used;
-        for (int i = 0; i < tabs->count(); ++i)
-            used.insert(tabs->widget(i)->property("tabNumber").toInt());
-        int n = 1;
-        while (used.contains(n))
-            ++n;
-        return n;
-    }
-    static QString automaticName(QTabWidget *tabs, QWidget *page) {
-        return tabPrefix(tabs->property("remote").toBool(), page->property("local")) +
-               QString::number(page->property("tabNumber").toInt());
-    }
-    static void setTabName(QTabWidget *tabs, int index, QString name) {
-        auto page = tabs->widget(index);
-        if (!page)
-            return;
-        name = name.trimmed();
-        page->setProperty("customName", name);
-        tabs->setTabText(index, name.isEmpty() ? automaticName(tabs, page) : name);
-    }
-    static void normalizeSingleTab(QTabWidget *tabs) {
-        if (tabs->count() == 1) {
-            auto page = tabs->widget(0);
-            page->setProperty("tabNumber", 1);
-            setTabName(tabs, 0, page->property("customName").toString());
-        }
-    }
     void addTab(QTabWidget *tabs, QString name = {}, QString folder = {}, QVariant local = false,
                 bool select = true, int number = 0) {
         auto page = new QStackedWidget;
         page->setProperty("folder", folder);
         page->setProperty("local", local);
-        page->setProperty("tabNumber", number > 0 ? number : nextNumber(tabs));
+        page->setProperty("tabNumber", number > 0 ? number : session::nextNumber(tabs));
         page->setProperty("customName", name);
         auto hint = label("Нажмите «Подключиться», чтобы начать сеанс SSH.", "muted");
         hint->setAlignment(Qt::AlignCenter);
@@ -766,7 +637,7 @@ class Workspace : public QWidget {
                     if (tabs != sessions->currentWidget() || tabs->currentWidget() != page)
                         return;
                     page->setProperty("local", here);
-                    setTabName(tabs, tabs->indexOf(page), page->property("customName").toString());
+                    session::setTabName(tabs, tabs->indexOf(page), page->property("customName").toString());
                     page->removeWidget(choice);
                     choice->deleteLater();
                     page->addWidget(hint);
@@ -781,7 +652,7 @@ class Workspace : public QWidget {
             hint->hide();
             page->addWidget(choice);
         }
-        int i = tabs->addTab(page, name.isEmpty() ? automaticName(tabs, page) : name);
+        int i = tabs->addTab(page, name.isEmpty() ? session::automaticName(tabs, page) : name);
         auto closeButton = button("X", "Закрыть вкладку", [tabs, page] {
             int n = tabs->indexOf(page);
             if (n >= 0)
@@ -856,7 +727,7 @@ class Workspace : public QWidget {
             if (!tabs->count())
                 addTab(tabs);
             else
-                normalizeSingleTab(tabs);
+                session::normalizeSingleTab(tabs);
         });
         auto rename = [=](int i) {
             if (i < 0)
@@ -865,12 +736,12 @@ class Workspace : public QWidget {
             QInputDialog dialog(this);
             dialog.setWindowTitle("Переименовать вкладку");
             dialog.setLabelText("Оставьте поле пустым для названия «" +
-                                automaticName(tabs, page) + "»");
+                                session::automaticName(tabs, page) + "»");
             dialog.setTextValue(page->property("customName").toString());
             dialog.setOkButtonText("Сохранить");
             dialog.setCancelButtonText("Отмена");
             if (dialog.exec() == QDialog::Accepted)
-                setTabName(tabs, tabs->indexOf(page), dialog.textValue());
+                session::setTabName(tabs, tabs->indexOf(page), dialog.textValue());
         };
         connect(tabs, &QTabWidget::tabBarDoubleClicked, this, rename);
         tabs->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -886,73 +757,13 @@ class Workspace : public QWidget {
         sessions->addWidget(tabs);
         terminals[active] = tabs;
         auto p = current();
-        struct SavedTab {
-            QString name;
-            QVariant local;
-            int number;
-        };
-        QList<SavedTab> rows;
-        QSet<int> reserved;
-        for (auto v : p["qtTabs"].toArray()) {
-            auto tab = v.toObject();
-            QVariant local;
-            if (tab["local"].isBool())
-                local = tab["local"].toBool();
-            else if (str(p, "host").isEmpty())
-                local = false;
-            QString name = v.isString() ? v.toString() : str(tab, "name");
-            int number = tab["number"].toInt();
-            // Older Qt profiles stored only the displayed title. Never infer the host from it.
-            if (number <= 0 && local.isValid()) {
-                auto prefix = tabPrefix(tabs->property("remote").toBool(), local);
-                int suffix = name.mid(prefix.size()).toInt();
-                if (suffix > 0 && name == prefix + QString::number(suffix)) {
-                    number = suffix;
-                    name.clear();
-                }
-            }
-            if (number <= 0 || reserved.contains(number))
-                number = 0;
-            else
-                reserved.insert(number);
-            rows.append({name, local, number});
-        }
-        // Reserve known numbers before filling gaps left by legacy custom names or duplicates.
-        int available = 1;
-        for (const auto &row : rows) {
-            int number = row.number;
-            if (!number) {
-                while (reserved.contains(available))
-                    ++available;
-                number = available++;
-            }
-            addTab(tabs, row.name, {}, row.local, true, number);
-        }
+        for (const auto &row : session::restoreTabs(p))
+            addTab(tabs, row.name, {}, row.local, true, row.number);
         if (!tabs->count())
             addTab(tabs);
-        normalizeSingleTab(tabs);
+        session::normalizeSingleTab(tabs);
         tabs->setCurrentIndex(qBound(0, p["qtIndex"].toInt(), tabs->count() - 1));
         return tabs;
-    }
-    static int autoTarget(QTabWidget *tabs) {
-        if (!tabs->currentWidget() || !tabs->currentWidget()->property("local").isValid())
-            return -1;
-        // An all-local project needs a separate SSH tab. Never reuse an ambiguous legacy tab.
-        int target = -1;
-        bool onlyLocal = true;
-        for (int i = 0; i < tabs->count(); ++i) {
-            auto page = static_cast<QStackedWidget *>(tabs->widget(i));
-            auto local = page->property("local");
-            onlyLocal &= local.toBool();
-            if (!local.isValid() || local.toBool())
-                continue;
-            if (page->property("pending").toBool() ||
-                (page->count() > 1 && !page->currentWidget()->property("closed").toBool()))
-                return -1;
-            if (target < 0 || i == tabs->currentIndex())
-                target = i;
-        }
-        return onlyLocal ? tabs->count() : target;
     }
     QTabWidget *restoreProjectView(const Obj &p) {
         heading->setText(str(p, "name"));
@@ -995,18 +806,38 @@ class Workspace : public QWidget {
         } else
             showFiles(exploring.value(active, p["rememberLayout"].toBool() && p["qtExploring"].toBool()));
     }
+    void toggleConnection() {
+        auto tabs = terminals.value(active);
+        auto page = static_cast<QStackedWidget *>(tabs->currentWidget());
+        page->setProperty("attempts", 0);
+        if (page->property("pending").toBool()) {
+            page->setProperty("pending", false);
+            plugState(tabs, page);
+            return;
+        }
+        if (page->count() > 1 && !page->currentWidget()->property("closed").toBool()) {
+            if (QMessageBox::question(this, "SSH", "Закрыть SSH-сеанс в этой вкладке?") !=
+                QMessageBox::Yes)
+                return;
+            session::removeTerminal(page);
+            plugState(tabs, page);
+            return;
+        }
+        if (page->currentWidget()->property("closed").toBool())
+            session::removeTerminal(page);
+        if (mode == "small")
+            layoutMode("");
+        launch(tabs, tabs->currentIndex(), true);
+    }
     void autoConnectTab(QTabWidget *t) {
-        const int index = autoTarget(t);
+        const int index = session::autoTarget(t);
         if (index < 0)
             return;
         if (index == t->count())
             addTab(t, {}, {}, false, false);
         auto page = static_cast<QStackedWidget *>(t->widget(index));
-        if (page->currentWidget()->property("closed").toBool()) {
-            auto old = page->currentWidget();
-            page->removeWidget(old);
-            old->deleteLater();
-        }
+        if (page->currentWidget()->property("closed").toBool())
+            session::removeTerminal(page);
         page->setProperty("attempts", 0);
         launch(t, index, true);
     }
@@ -2053,37 +1884,7 @@ class Workspace : public QWidget {
             if (explorer)
                 dualButton->setChecked(explorer->dualPane());
         });
-        plug = button(
-            "Plug", "Подключиться",
-            [this] {
-                auto tabs = terminals.value(active);
-                auto page = static_cast<QStackedWidget *>(tabs->currentWidget());
-                page->setProperty("attempts", 0);
-                if (page->property("pending").toBool()) {
-                    page->setProperty("pending", false);
-                    plugState(tabs, page);
-                    return;
-                }
-                if (page->count() > 1 && !page->currentWidget()->property("closed").toBool()) {
-                    if (QMessageBox::question(this, "SSH", "Закрыть SSH-сеанс в этой вкладке?") !=
-                        QMessageBox::Yes)
-                        return;
-                    auto old = page->currentWidget();
-                    page->removeWidget(old);
-                    old->deleteLater();
-                    plugState(tabs, page);
-                    return;
-                }
-                if (page->currentWidget()->property("closed").toBool()) {
-                    auto old = page->currentWidget();
-                    page->removeWidget(old);
-                    old->deleteLater();
-                }
-                if (mode == "small")
-                    layoutMode("");
-                launch(tabs, tabs->currentIndex(), true);
-            },
-            "Подключиться");
+        plug = button("Plug", "Подключиться", [this] { toggleConnection(); }, "Подключиться");
         header->addWidget(plug);
         header->addWidget(
             button("Settings", "Настройки проекта", [this] { edit("projects", current()); }));

@@ -1,6 +1,12 @@
 #pragma once
 
 inline int ui::Workspace::checkSafety() {
+    const auto rows = session::restoreTabs(Obj{{"host", "example.invalid"},
+        {"qtTabs", Arr{"SSH 1", Obj{{"number", 1}, {"local", false}},
+                       Obj{{"number", 1}, {"local", true}}}}});
+    if (rows.size() != 3 || rows[0].local.isValid() || rows[0].name != "SSH 1" ||
+        rows[0].number != 2 || rows[1].number != 1 || rows[2].number != 3)
+        return 163;
     const QString key = "safety";
     projects.append(Obj{{"id", key}, {"name", "Test"}, {"host", "example.invalid"},
                         {"folder", "/remote-only"}, {"autoConnect", true},
@@ -29,7 +35,7 @@ inline int ui::Workspace::checkSafety() {
     auto page = static_cast<QStackedWidget *>(tabs->currentWidget());
     if (page->property("local").isValid() || page->count() != 1 || !plug->isHidden())
         return 31;
-    if (autoTarget(tabs) != -1 || !invalidCommand("echo\x1b[31m") ||
+    if (session::autoTarget(tabs) != -1 || !invalidCommand("echo\x1b[31m") ||
         invalidCommand("echo first\necho second\t"))
         return 40;
     if (!ssh::diagnose("Operation timed out").hint.contains("VPN") ||
@@ -53,21 +59,21 @@ inline int ui::Workspace::checkSafety() {
     auto term = dynamic_cast<Terminal *>(page->currentWidget());
     if (!term || !page->property("local").toBool())
         return 33;
-    if (autoTarget(tabs) != 0 || !localInRemoteProject(current(), page) ||
+    if (session::autoTarget(tabs) != 0 || !localInRemoteProject(current(), page) ||
         localInRemoteProject(Obj{}, page) || localInRemoteProject(current(), tabs->widget(0)))
         return 42;
     auto remote = static_cast<QStackedWidget *>(tabs->widget(0));
     remote->setProperty("pending", true);
-    if (autoTarget(tabs) != -1)
+    if (session::autoTarget(tabs) != -1)
         return 43;
     remote->setProperty("pending", false);
     auto running = new QWidget;
     remote->addWidget(running);
     remote->setCurrentWidget(running);
-    if (autoTarget(tabs) != -1)
+    if (session::autoTarget(tabs) != -1)
         return 44;
     running->setProperty("closed", true);
-    if (autoTarget(tabs) != 0)
+    if (session::autoTarget(tabs) != 0)
         return 45;
     delete running;
     // Keep the profile offline when reopening a known local tab alongside an SSH tab.
@@ -205,7 +211,7 @@ inline int ui::Workspace::checkSafety() {
     if (term->edgeTimer.isActive() || term->selectedText() != extended) return 158;
     term->offset = 0;
     term->clearSelection();
-    setTabName(tabs, 1, "SSH 1");
+    session::setTabName(tabs, 1, "SSH 1");
     remember();
     const auto original = file;
     file = QFileInfo(file).absolutePath();
@@ -306,6 +312,18 @@ inline int ui::Workspace::checkSafety() {
     if (!log.open(QFile::ReadOnly) || log.readAll() != "started\n" ||
         !sshTerm->text().contains("отклонил"))
         return 50;
+    // A first failed login must not retry. A lost session gets at most three retries.
+    if (session::handleSshExit(sshTerm, sshPage, true))
+        return 164;
+    sshTerm->connected.start();
+    if (session::handleSshExit(sshTerm, sshPage, false))
+        return 165;
+    for (int delay : {3, 6, 12, 0}) {
+        sshPage->setProperty("pending", false);
+        if (session::handleSshExit(sshTerm, sshPage, true) != delay ||
+            sshPage->property("pending").toBool() != (delay != 0))
+            return 166;
+    }
 #endif
     return 0;
 }
