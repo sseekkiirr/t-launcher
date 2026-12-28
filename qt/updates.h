@@ -252,7 +252,6 @@ inline void aboutQtBuild(QWidget *parent, bool automatic, std::function<void(boo
                 if (auto active = QApplication::activeModalWidget())
                     active->close();
                 QApplication::closeAllWindows();
-                QCoreApplication::quit();
             });
         }
     });

@@ -381,12 +381,18 @@ class Workspace : public QWidget {
         return true;
     }
     void closeEvent(QCloseEvent *event) override {
-        remember();
-        if (!save(true)) {
-            event->ignore();
-            return;
+        if (!service->isStopping()) {
+            remember();
+            if (!save(true)) {
+                event->ignore();
+                return;
+            }
         }
-        service->shutdown();
+        if (!service->stopForClose()) {
+            event->ignore();
+            setEnabled(false);
+            setWindowTitle("t-launcher · Завершение работы…");
+        }
     }
     void remember() {
         auto p = current();
@@ -558,7 +564,7 @@ class Workspace : public QWidget {
                                                                            : "Отключить");
     }
     void launch(QTabWidget *tabs, int i, bool connectRemote = false, bool retry = false) {
-        if (i < 0 || (!retry && (tabs != sessions->currentWidget() || loading)))
+        if (service->isStopping() || i < 0 || (!retry && (tabs != sessions->currentWidget() || loading)))
             return;
         auto uid = terminals.key(tabs);
         auto p = find(projects, uid);

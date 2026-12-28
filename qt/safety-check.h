@@ -254,9 +254,17 @@ inline int ui::Workspace::checkSafety() {
         }) || readProfile(original)["unknownField"] != "preserved")
         return 161;
     file = QFileInfo(original).absolutePath();
-    QCloseEvent discard;
-    if (!dialog(QMessageBox::Discard, [&] { closeEvent(&discard); }) || !discard.isAccepted())
+    if (!dialog(QMessageBox::Discard, [&] { close(); }) || !service->isStopping())
         return 162;
+    // A second close must neither ask again nor free the profile before the worker exits.
+    if (close() || !QFile::exists(QFileInfo(original).absolutePath() + "/transfers.lock"))
+        return 172;
+    QElapsedTimer closingTime;
+    closingTime.start();
+    while (isVisible() && closingTime.elapsed() < 5000)
+        QApplication::processEvents();
+    if (isVisible())
+        return 173;
     file = original;
     Workspace restored(QFileInfo(file).absolutePath(), true);
     auto saved = restored.terminals.value(key);

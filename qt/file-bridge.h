@@ -9,6 +9,14 @@ class FileBridge : public QObject {
     QJsonValue sentProjects; // Null until the first snapshot, even if it is empty.
     int serial = 0;
     bool stopping = false;
+    static constexpr int stopTimeout = 12000;
+    void requestStop() {
+        if (stopping)
+            return;
+        call("stop");
+        stopping = true;
+        worker.closeWriteChannel();
+    }
     using Reply = std::function<void(Obj, QString)>;
     QHash<int, Reply> replies;
 
@@ -139,17 +147,26 @@ class FileBridge : public QObject {
             replies.take(request)({}, "Не удалось отправить запрос файловому процессу");
         return false;
     }
+    bool isStopping() const { return stopping; }
+    bool stopForClose() {
+        if (worker.state() == QProcess::NotRunning) {
+            lock.unlock();
+            return true;
+        }
+        if (!stopping) {
+            // Retry closing only after the worker has finished writing the queue.
+            connect(&worker, &QProcess::finished, window, &QWidget::close, Qt::QueuedConnection);
+            QTimer::singleShot(stopTimeout, Qt::PreciseTimer, &worker, &QProcess::kill);
+            requestStop();
+        }
+        return false;
+    }
+    // Destruction and tests may run without an event loop.
     void shutdown() {
-        if (stopping)
-            return;
-        call("stop");
-        stopping = true;
-        if (worker.state() != QProcess::NotRunning) {
-            worker.closeWriteChannel();
-            if (!worker.waitForFinished(12000)) {
-                worker.kill();
-                worker.waitForFinished();
-            }
+        requestStop();
+        if (worker.state() != QProcess::NotRunning && !worker.waitForFinished(stopTimeout)) {
+            worker.kill();
+            worker.waitForFinished();
         }
         lock.unlock();
     }
