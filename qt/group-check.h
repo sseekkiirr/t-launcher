@@ -48,6 +48,49 @@ inline int ui::Workspace::checkGroups() {
         }
     });
     guard.start(20);
+    for (int type : {0, 1, 2}) {
+        ItemEditor dialog(this, type == 0, type == 2, Obj{{"id", "existing"}}, {}, active,
+                          active, Arr{Obj{{"groupId", "existing-group"}, {"group", "Taken"},
+                                          {"pid", active}}}, false);
+        bool fieldsOk = false;
+        QTimer::singleShot(0, &dialog, [&] {
+            dialog.name->setText(type == 2 ? "Taken" : "Test");
+            if (type == 0) {
+                fieldsOk = dialog.host && dialog.path && !dialog.code &&
+                           !dialog.findChild<QPushButton *>("danger")->isEnabled();
+                dialog.options.connection->setCurrentIndex(1);
+                dialog.host->setText("-invalid");
+            } else if (type == 1) {
+                fieldsOk = dialog.code && dialog.desc && !dialog.host;
+                dialog.code->setPlainText("echo\x1b[31m");
+            } else {
+                fieldsOk = !dialog.host && !dialog.code && !dialog.createGroup;
+            }
+            dialog.findChild<QPushButton *>("primary")->click();
+        });
+        if (dialog.exec() || !fieldsOk || !warning ||
+            !message.contains(type == 0 ? "хост" : type == 1 ? "управляющие" : "занято"))
+            return 174;
+        warning = false;
+    }
+    {
+        ItemEditor dialog(this, false, false, {}, {}, active, active,
+                          Arr{Obj{{"groupId", "shared"}, {"group", "Shared"}},
+                              Obj{{"groupId", "own"}, {"group", "Own"}, {"pid", active}}}, true);
+        bool selectorOk = false;
+        QTimer::singleShot(0, &dialog, [&] {
+            dialog.name->setText("Test");
+            dialog.code->setPlainText("echo test");
+            dialog.common->click();
+            selectorOk = dialog.scope.isEmpty() && dialog.combo->findData("own") == -1 &&
+                         dialog.combo->findData("shared") > 0;
+            dialog.createGroup->click();
+            dialog.newName->setText("Nested");
+            dialog.findChild<QPushButton *>("primary")->click();
+        });
+        if (!dialog.exec() || !selectorOk || warning)
+            return 175;
+    }
     cards = {};
     for (QString kind : {"projects", "cards"}) {
         QString scope = kind == "projects" ? QString() : active;

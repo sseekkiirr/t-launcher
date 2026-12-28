@@ -4,7 +4,7 @@
 #include "electron-import.h"
 #include "terminal-tabs.h"
 #include "terminal-session.h"
-#include "project-options.h"
+#include "item-editor.h"
 #include "profile.h"
 #include "transfers.h"
 
@@ -348,10 +348,7 @@ class Workspace : public QWidget {
     Obj current() const { return find(projects, active); }
     Arr definitions(QString kind) const { return db["groups"].toObject()[kind].toArray(); }
     Obj group(QString kind, QString key) const {
-        for (auto g : definitions(kind))
-            if (groupId(g.toObject()) == key)
-                return g.toObject();
-        return {};
+        return editor::findGroup(definitions(kind), key);
     }
     void setGroups(QString kind, Arr values) {
         auto g = db["groups"].toObject();
@@ -871,9 +868,6 @@ class Workspace : public QWidget {
     static bool localInRemoteProject(const Obj &project, QWidget *page) {
         return !str(project, "host").isEmpty() && page->property("local").toBool();
     }
-    static bool invalidCommand(const QString &text) {
-        return text.contains(QRegularExpression("[\\x00-\\x08\\x0b-\\x1f\\x7f]"));
-    }
     void issue(QString code, bool run, const QString &pid) {
         auto tabs = terminals.value(active);
         auto page = static_cast<QStackedWidget *>(tabs->currentWidget());
@@ -898,258 +892,38 @@ class Workspace : public QWidget {
     const QString ungrouped = "ungrouped";
     bool groupNameTaken(QString kind, QString scope, QString parent, QString name,
                         QString except = {}) const {
-        for (auto v : definitions(kind)) {
-            auto g = v.toObject();
-            if (groupId(g) != except && str(g, "pid") == scope && str(g, "parent") == parent &&
-                str(g, "group") == name)
-                return true;
-        }
-        return false;
+        return editor::groupNameTaken(definitions(kind), scope, parent, name, except);
     }
     QString removalConflict(QString kind, Obj item) const {
-        for (auto v : definitions(kind)) {
-            auto child = v.toObject();
-            if (str(child, "parent") == groupId(item) &&
-                groupNameTaken(kind, str(child, "pid"), str(item, "parent"),
-                               str(child, "group"), groupId(item)))
-                return str(child, "group");
-        }
-        return {};
+        return editor::removalConflict(definitions(kind), item);
     }
     void edit(QString kind, Obj item = {}, QString parent = {}, bool folder = false) {
-        bool project = kind == "projects";
-        bool fresh = folder ? groupId(item).isEmpty() : str(item, "id").isEmpty();
-        QDialog d(this);
-        d.setWindowTitle(folder ? "Группа" : project ? "Проект" : "Команда");
-        d.resize(460, 200);
-        QVBoxLayout container(&d);
-        auto area = new QScrollArea;
-        area->setWidgetResizable(true);
-        container.addWidget(area);
-        container.setSpacing(11);
-        auto fields = new QWidget;
-        area->setWidget(fields);
-        QFormLayout form(fields);
-        ProjectOptions options;
-        form.setVerticalSpacing(12);
-        auto field = [&](QString title, QString value) {
-            auto line = new QLineEdit(value);
-            form.addRow(title, line);
-            return line;
-        };
-        auto name = field("Название", str(item, folder ? "group" : "name"));
+        const bool project = kind == "projects";
+        const bool fresh = folder ? groupId(item).isEmpty() : str(item, "id").isEmpty();
         if (!project && parent == ungrouped)
             parent.clear();
-        name->setObjectName("itemName");
         auto scope = fresh ? (project || filters->checkedId() == 2 ? QString() : active)
                            : str(item, "pid");
-        QLineEdit *host = nullptr, *path = nullptr, *port = nullptr, *key = nullptr,
-                  *desc = nullptr;
-        QCheckBox *rememberView = nullptr, *automatic = nullptr, *common = nullptr;
-        QComboBox *glyph = nullptr;
-        QPlainTextEdit *code = nullptr, *comment = nullptr;
-        QString color = str(item, folder ? "groupColor" : "color");
-        if (!folder && project) {
-            host = field("SSH-хост", str(item, "host"));
-            host->setPlaceholderText("Пусто для локального проекта");
-            port = field("Порт", item["port"].toVariant().toString());
-            port->setValidator(new QIntValidator(1, 65535, port));
-            key = field("Ключ SSH", str(item, "key"));
-            path = field("Рабочая папка", fresh ? "~" : str(item, "folder"));
-            automatic = new QCheckBox("Подключаться при открытии");
-            automatic->setChecked(item["autoConnect"].toBool());
-            form.addRow(automatic);
-            options.build(form, item, host, port, key, path, automatic);
-            rememberView = new QCheckBox("Запоминать вид проекта");
-            rememberView->setChecked(item["rememberLayout"].toBool());
-            rememberView->setToolTip(
-                "Размер терминала, команды или проводник, выбранная группа, панели и папки");
-            form.addRow(rememberView);
-        } else if (!folder) {
-            desc = field("Описание", str(item, "desc"));
-            code = new QPlainTextEdit(str(item, "code"));
-            code->setObjectName("shell");
-            new ShellHighlight(code->document());
-            code->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-            form.addRow("Команда", code);
-            comment = new QPlainTextEdit(str(item, "comment"));
-            comment->setPlaceholderText("Необязательно");
-            comment->setMaximumHeight(84);
-            form.addRow("Комментарий", comment);
-            glyph = new QComboBox;
-            for (QString g : {"Shell", "Folder", "Files", "HardDrive", "Monitor", "GitBranch",
-                              "Box", "Cloud", "Database", "Rocket", "Star", "Server", "Globe"})
-                glyph->addItem(icon(g), g);
-            glyph->setCurrentText(str(item, "icon"));
-            form.addRow("Значок", glyph);
-        }
-        if (!project) {
-            common = new QCheckBox("Показывать во всех проектах");
-            common->setChecked(scope.isEmpty());
-            common->setEnabled(!folder || fresh);
-            form.addRow(common);
-        }
-        if (!project || folder)
-            form.addRow(folder ? "Цвет группы" : "Цвет команды", colorPicker(color));
-        auto combo = new QComboBox;
-        auto populate = [&] {
-            combo->clear();
-            combo->addItem("Без группы", "");
-            for (auto v : definitions(kind)) {
-                auto g = v.toObject();
-                if (str(g, "pid") != scope)
-                    continue;
-                QString text = str(g, "group"), ancestor = groupId(g);
-                QSet<QString> seen;
-                while (!ancestor.isEmpty() && !seen.contains(ancestor)) {
-                    seen.insert(ancestor);
-                    ancestor = str(group(kind, ancestor), "parent");
-                    if (!ancestor.isEmpty())
-                        text = str(group(kind, ancestor), "group") + " / " + text;
-                }
-                if (folder && seen.contains(groupId(item)))
-                    continue;
-                combo->addItem(text, groupId(g));
-            }
-            combo->setCurrentIndex(qMax(0, combo->findData(fresh    ? parent
-                                                           : folder ? str(item, "parent")
-                                                                    : groupId(item))));
-        };
-        if (!project && fresh && !parent.isEmpty()) {
-            scope = str(group(kind, parent), "pid");
-            common->setChecked(scope.isEmpty());
-        }
-        if (common)
-            connect(common, &QCheckBox::toggled, &d, [&](bool global) {
-                scope = global ? QString() : active;
-                populate();
-            });
-        populate();
-        auto groupLabel = new QLabel(folder ? "Родитель" : "Группа");
-        form.addRow(groupLabel, combo);
-        QCheckBox *createGroup = nullptr;
-        QLineEdit *newName = nullptr;
-        QString newColor;
-        if (!folder) {
-            createGroup = new QCheckBox("Создать новую группу");
-            form.addRow(createGroup);
-            newName = field("Название группы", {});
-            newName->setObjectName("newGroupName");
-            auto colors = colorPicker(newColor);
-            form.addRow("Цвет группы", colors);
-            auto showGroup = [=, &form](bool visible) {
-                form.setRowVisible(newName, visible);
-                form.setRowVisible(colors, visible);
-                groupLabel->setText(visible ? "Родитель" : "Группа");
-                if (visible) {
-                    newName->setFocus();
-                    QTimer::singleShot(0, newName, [=] { area->ensureWidgetVisible(newName, 0, 65); });
-                }
-            };
-            showGroup(false);
-            connect(createGroup, &QCheckBox::toggled, &d, showGroup);
-        }
-        auto actions = new QHBoxLayout;
-        actions->setSpacing(9);
-        actions->addStretch();
-        bool remove = false;
-        if (!fresh) {
-            auto del = button(
-                "Trash2", "Удалить",
-                [&] {
-                    if (folder) {
-                        auto conflict = removalConflict(kind, item);
-                        if (!conflict.isEmpty()) {
-                            QMessageBox::warning(&d, "Группа",
-                                "На уровень выше уже есть группа «" + conflict +
-                                "». Переименуйте или переместите подгруппу перед удалением.");
-                            return;
-                        }
-                    }
-                    QMessageBox confirm(QMessageBox::Warning, "Удаление",
-                        folder    ? "Удалить группу, сохранив содержимое?"
-                        : project ? "Закрыть вкладки и удалить проект с его командами?"
-                                  : "Удалить команду?", QMessageBox::Yes | QMessageBox::Cancel, &d);
-                    confirm.button(QMessageBox::Yes)->setProperty("deleteAction", true);
-                    confirm.setDefaultButton(QMessageBox::Cancel);
-                    if (confirm.exec() == QMessageBox::Yes) {
-                        remove = true;
-                        d.accept();
-                    }
-                },
-                "Удалить");
-            del->setObjectName("danger");
-            del->setEnabled(!project || folder || projects.size() > 1);
-            actions->addWidget(del);
-        }
-        auto dismiss = button("", "Отмена", [&] { d.reject(); }, "Отмена");
-        dismiss->setProperty("tone", "neutral");
-        actions->addWidget(dismiss);
-        auto ok = button(
-            "", "Сохранить",
-            [&] {
-                if (name->text().trimmed().isEmpty() ||
-                    (code && code->toPlainText().trimmed().isEmpty())) {
-                    QMessageBox::warning(&d, "t-launcher", "Заполните название и команду.");
-                    return;
-                }
-                if (code && invalidCommand(code->toPlainText())) {
-                    QMessageBox::warning(&d, "Команда", "Удалите управляющие символы из команды.");
-                    return;
-                }
-                if (host && options.remote() &&
-                    (!host->text().trimmed().contains(
-                         QRegularExpression("\\A(?!-)[a-zA-Z0-9_.@:-]+\\z")) ||
-                     (!port->text().isEmpty() && !port->hasAcceptableInput()))) {
-                    QMessageBox::warning(&d, "SSH", "Проверьте хост и порт.");
-                    return;
-                }
-                if (folder || createGroup->isChecked()) {
-                    auto title = (folder ? name : newName)->text().trimmed();
-                    if (title.isEmpty() || groupNameTaken(kind, scope, combo->currentData().toString(),
-                                                          title, folder ? groupId(item) : QString())) {
-                        QMessageBox::warning(&d, "Группа", title.isEmpty() ? "Введите название группы."
-                                                                          : "Имя уже занято.");
-                        return;
-                    }
-                }
-                d.accept();
-            },
-            "Сохранить");
-        ok->setDefault(true);
-        ok->setObjectName("primary");
-        if (fresh)
-            ok->setText("Создать");
-        actions->insertWidget(1, ok);
-        actions->addStretch();
-        container.addLayout(actions);
-        d.ensurePolished();
-        // Leave room for the entire palette even when a vertical scrollbar appears.
-        const int frame = container.contentsMargins().left() + container.contentsMargins().right()
-                          + 2 * area->frameWidth() + area->verticalScrollBar()->sizeHint().width();
-        const int width = qMax(project && !folder ? 580 : 510, form.minimumSize().width() + frame);
-        d.resize(qMin(width, d.screen()->availableGeometry().width() - 32),
-                 qMin(d.screen()->availableGeometry().height() - 90,
-                      project && !folder ? (options.remote() ? 735 : 560)
-                                         : form.sizeHint().height() + 69));
+        ItemEditor d(this, project, folder, item, parent, scope, active, definitions(kind),
+                     !project || folder || projects.size() > 1);
         if (!d.exec())
             return;
-        auto gid = combo->currentData().toString();
+        auto gid = d.combo->currentData().toString();
         auto &items = project ? projects : cards;
-        auto title = name->text().trimmed();
+        auto title = d.name->text().trimmed();
         if (folder) {
             auto uid = fresh ? id() : groupId(item);
-            Obj updated{{"group", title}, {"groupId", uid}, {"groupColor", color},
-                        {"pid", scope}, {"parent", gid}};
+            Obj updated{{"group", title}, {"groupId", uid}, {"groupColor", d.color},
+                        {"pid", d.scope}, {"parent", gid}};
             Arr list;
             for (auto v : definitions(kind)) {
                 auto g = v.toObject();
                 if (groupId(g) == uid) {
-                    if (!remove)
+                    if (!d.remove)
                         list.append(updated);
                     continue;
                 }
-                if (remove && str(g, "parent") == uid)
+                if (d.remove && str(g, "parent") == uid)
                     g["parent"] = str(item, "parent");
                 list.append(g);
             }
@@ -1160,15 +934,15 @@ class Workspace : public QWidget {
                 auto o = items.at(i).toObject();
                 if (groupId(o) != uid)
                     continue;
-                o["group"] = remove ? "" : title;
-                o["groupId"] = remove ? "" : uid;
-                o["groupColor"] = remove ? "" : color;
+                o["group"] = d.remove ? "" : title;
+                o["groupId"] = d.remove ? "" : uid;
+                o["groupColor"] = d.remove ? "" : d.color;
                 items[i] = o;
             }
             if (!project) {
-                selected = remove ? "" : uid;
-                if (!remove)
-                    filters->button(scope.isEmpty() ? 2 : 1)->setChecked(true);
+                selected = d.remove ? "" : uid;
+                if (!d.remove)
+                    filters->button(d.scope.isEmpty() ? 2 : 1)->setChecked(true);
             }
         } else {
             if (fresh)
@@ -1176,10 +950,10 @@ class Workspace : public QWidget {
             auto uid = str(item, "id");
             item["name"] = title;
             auto destination = group(kind, gid);
-            bool creating = !remove && createGroup->isChecked();
+            bool creating = !d.remove && d.createGroup->isChecked();
             if (creating) {
-                destination = Obj{{"group", newName->text().trimmed()}, {"groupId", id()},
-                                  {"groupColor", newColor}, {"pid", scope}, {"parent", gid}};
+                destination = Obj{{"group", d.newName->text().trimmed()}, {"groupId", id()},
+                                  {"groupColor", d.newColor}, {"pid", d.scope}, {"parent", gid}};
                 gid = groupId(destination);
             }
             auto commitGroup = [&] {
@@ -1194,18 +968,18 @@ class Workspace : public QWidget {
             item["groupColor"] = str(destination, "groupColor");
             if (project) {
                 auto before = item;
-                item["host"] = options.remote() ? host->text().trimmed() : QString();
-                item["folder"] = path->text();
-                item["port"] = options.remote() ? port->text() : QString();
-                item["key"] = options.remote() ? key->text().trimmed() : QString();
-                item["autoConnect"] = automatic->isChecked() && !str(item, "host").isEmpty();
-                item["rememberLayout"] = rememberView->isChecked();
-                bool reset = remove;
+                item["host"] = d.options.remote() ? d.host->text().trimmed() : QString();
+                item["folder"] = d.path->text();
+                item["port"] = d.options.remote() ? d.port->text() : QString();
+                item["key"] = d.options.remote() ? d.key->text().trimmed() : QString();
+                item["autoConnect"] = d.automatic->isChecked() && !str(item, "host").isEmpty();
+                item["rememberLayout"] = d.rememberView->isChecked();
+                bool reset = d.remove;
                 for (QString k : {"host", "folder", "key", "port"})
                     if (str(before, k) != str(item, k))
                         reset = true;
                 if (reset && terminals.contains(uid)) {
-                    if (!remove &&
+                    if (!d.remove &&
                         QMessageBox::question(this, "Проект",
                                               "Закрыть сеансы проекта для смены подключения?") !=
                             QMessageBox::Yes)
@@ -1214,7 +988,7 @@ class Workspace : public QWidget {
                 bool changed = false;
                 for (auto k : {"host", "port", "key"})
                     changed |= before[k].toVariant().toString() != item[k].toString();
-                if (!options.save(item, changed, remove)) {
+                if (!d.options.save(item, changed, d.remove)) {
                     QMessageBox::warning(this, "sudo",
                                          "Не удалось обновить пароль. Проверьте доступ к "
                                          "системному хранилищу. В Linux нужен secret-tool.");
@@ -1225,8 +999,8 @@ class Workspace : public QWidget {
                     sessions->removeWidget(old);
                     old->deleteLater();
                 }
-                item["localFolder"] = options.localFolder->text().trimmed();
-                item["remoteLeft"] = options.remoteLeft->isChecked();
+                item["localFolder"] = d.options.localFolder->text().trimmed();
+                item["remoteLeft"] = d.options.remoteLeft->isChecked();
                 if (reset || str(before, "localFolder") != str(item, "localFolder") ||
                     before["remoteLeft"].toBool() != item["remoteLeft"].toBool()) {
                     item.remove("qtExplorer");
@@ -1235,7 +1009,7 @@ class Workspace : public QWidget {
                         e->deleteLater();
                     }
                 }
-                if (reset || !rememberView->isChecked()) {
+                if (reset || !d.rememberView->isChecked()) {
                     item.remove("qtExplorer");
                     item.remove("qtExploring");
                     item.remove("qtQueue");
@@ -1247,7 +1021,7 @@ class Workspace : public QWidget {
                     exploring.remove(uid);
                     queueViews.remove(uid);
                 }
-                if (remove) {
+                if (d.remove) {
                     descriptionViews.remove(uid);
                     if (auto page = descriptions.take(uid))
                         page->deleteLater();
@@ -1261,7 +1035,7 @@ class Workspace : public QWidget {
                     setGroups("cards", keep);
                 }
                 commitGroup();
-                put(projects, item, remove);
+                put(projects, item, d.remove);
                 if (!item["autoReconnect"].toBool() && terminals.contains(uid)) {
                     auto t = terminals[uid];
                     for (int i = 0; i < t->count(); ++i)
@@ -1269,21 +1043,21 @@ class Workspace : public QWidget {
                 }
                 themes();
                 bindKeys();
-                activate(remove ? projects.first()["id"].toString() : uid,
-                         !remove && !before["autoConnect"].toBool() && item["autoConnect"].toBool());
+                activate(d.remove ? projects.first()["id"].toString() : uid,
+                         !d.remove && !before["autoConnect"].toBool() && item["autoConnect"].toBool());
                 return;
             }
-            item["code"] = code->toPlainText();
-            item["desc"] = desc->text();
-            item["comment"] = comment->toPlainText();
-            item["icon"] = glyph->currentText();
-            item["pid"] = scope;
-            item["color"] = color;
+            item["code"] = d.code->toPlainText();
+            item["desc"] = d.desc->text();
+            item["comment"] = d.comment->toPlainText();
+            item["icon"] = d.glyph->currentText();
+            item["pid"] = d.scope;
+            item["color"] = d.color;
             commitGroup();
-            put(cards, item, remove);
+            put(cards, item, d.remove);
             selected = gid.isEmpty() && selected == ungrouped ? ungrouped : gid;
-            if (!remove)
-                filters->button(scope.isEmpty() ? 2 : 1)->setChecked(true);
+            if (!d.remove)
+                filters->button(d.scope.isEmpty() ? 2 : 1)->setChecked(true);
         }
         refresh();
         save();
