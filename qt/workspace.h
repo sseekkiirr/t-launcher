@@ -430,6 +430,8 @@ class Workspace : public QWidget {
         const bool collapsed = mode == "small";
         auto collapse = tabs->cornerWidget()->findChild<QPushButton *>("collapseTerminal");
         collapse->setIcon(icon(collapsed ? "PanelBottomOpen" : "PanelBottomClose"));
+        auto expand = tabs->cornerWidget()->findChild<QPushButton *>("expandTerminal");
+        expand->setIcon(icon(mode == "full" ? "Minimize2" : "Maximize2"));
         // Hide the actual pages before reducing the pane so the PTY keeps its grid.
         auto stack = tabs->currentWidget() ? tabs->currentWidget()->parentWidget() : nullptr;
         if (collapsed && stack)
@@ -721,8 +723,10 @@ class Workspace : public QWidget {
                             [this] { layoutMode(mode == "small" ? "" : "small"); });
         collapse->setObjectName("collapseTerminal");
         r->addWidget(collapse);
-        r->addWidget(button("Maximize2", "Развернуть или восстановить терминал",
-                            [this] { layoutMode(mode == "full" ? "" : "full"); }));
+        auto expand = button("Maximize2", "Развернуть или восстановить терминал",
+                             [this] { layoutMode(mode == "full" ? "" : "full"); });
+        expand->setObjectName("expandTerminal");
+        r->addWidget(expand);
         tabs->setCornerWidget(tools);
         connect(tabs, &QTabWidget::currentChanged, this, [=](int i) { launch(tabs, i); });
         connect(tabs, &QTabWidget::tabCloseRequested, this, [=](int i) {

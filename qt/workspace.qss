@@ -24,9 +24,15 @@ QSplitter::handle {background:#313540}
 QSplitter::handle:hover {background:#88c7ff}
 QTabBar::tab {background:#191c23;color:#9ba4b9;padding:7px 10px;margin:2px;border-radius:6px}
 QTabBar::tab:selected {background:#28394a;color:#9dd4ff}
-QScrollBar:vertical {width:8px;background:#17191f}
-QScrollBar::handle:vertical {background:#424957;min-height:20px;border-radius:4px}
+QScrollBar {background:#17191f}
+QScrollBar:vertical {width:8px}
+QScrollBar:horizontal {height:8px}
+QScrollBar::handle {background:#424957;border-radius:4px}
+QScrollBar::handle:vertical {min-height:20px}
+QScrollBar::handle:horizontal {min-width:20px}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
+QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal {width:0}
+QScrollBar::add-page,QScrollBar::sub-page {background:transparent}
 QMenu::item {padding:7px 16px}
 QMenu {padding:0;border:1px solid #363a46}
 QMenu::icon {left:6px}

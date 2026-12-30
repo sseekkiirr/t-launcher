@@ -335,11 +335,15 @@ inline int ui::Workspace::checkLayout() {
     toggleGroups->click();
     activate("other");
     pump();
-    if (mode != "full")
+    auto expandButton = other->cornerWidget()->findChild<QPushButton *>("expandTerminal");
+    auto showsIcon = [expandButton](QString key) {
+        return expandButton && expandButton->icon().pixmap(17).toImage() == icon(key).pixmap(17).toImage();
+    };
+    if (mode != "full" || !showsIcon("Minimize2"))
         return 90;
     invoke("expand");
     pump();
-    if (groups->width() != 216 || sessions->height() != 311)
+    if (groups->width() != 216 || sessions->height() != 311 || !showsIcon("Maximize2"))
         return 91;
     activate(first);
     pump();
