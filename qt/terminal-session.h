@@ -3,6 +3,9 @@
 #include "ssh-errors.h"
 
 namespace ui::session {
+#ifdef Q_OS_MACOS
+inline const QString checkPrompt = QStringLiteral("TL-READY>");
+#endif
 inline QString shellQuote(QString input) { return "'" + input.replace("'", "'\\''") + "'"; }
 inline QString shellDirectory(QString folder) {
     if (folder.isEmpty() || folder == "~")
@@ -35,7 +38,14 @@ inline Terminal *start(QWidget *parent, const Obj &p, QWidget *page, const QStri
                 "[Console]::Write(([char]27).ToString() + ']7;' + ([uri]$pwd.Path).AbsoluteUri + [char]7) }; "
                 "& $global:tlPrompt }"};
 #else
-        args = {qEnvironmentVariable("SHELL", "/bin/sh"), "-l"};
+#ifdef Q_OS_MACOS
+        // The packaged UI check must not depend on the user's login scripts.
+        if (QCoreApplication::arguments().value(1) == "--ui-check")
+            args = {"/usr/bin/env", "PS1=" + checkPrompt, "PROMPT_COMMAND=",
+                    "/bin/bash", "--noprofile", "--norc", "-i"};
+        else
+#endif
+            args = {qEnvironmentVariable("SHELL", "/bin/sh"), "-l"};
 #endif
     } else {
         if (!host.contains(QRegularExpression("\\A(?!-)[a-zA-Z0-9_.@:-]+\\z")))

@@ -23,7 +23,12 @@ test "$action" = replace
 pid=$5
 backup="$current.backup-$(/usr/bin/uuidgen)"
 launch() {
-    if [ "$6" = check ]; then "$current/$exe" --ui-check
+    if [ "$6" = check ]; then
+        "$current/$exe" --ui-check || {
+            status=$?
+            echo "mac-update: $version ${current##*/} --ui-check failed (exit $status)" >&2
+            return "$status"
+        }
     else /usr/bin/open -n "$current"
     fi
 }

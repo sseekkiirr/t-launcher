@@ -23,18 +23,31 @@ inline int ui::Workspace::check() {
     if (terminal->color(bg)!=terminal->bgDefault || bg.rgb.red!=terminal->bgDefault.red() ||
         bg.rgb.green!=terminal->bgDefault.green() || bg.rgb.blue!=terminal->bgDefault.blue())
         return 91;
-    QElapsedTimer wait;
-    wait.start();
+    auto waitForTerminal = [&](const QString &marker) {
+        QElapsedTimer wait;
+        wait.start();
+        while (wait.elapsed() < 6000) {
+            QApplication::processEvents();
+            if (terminal->text().contains(marker))
+                return true;
+            if (terminal->property("closed").toBool())
+                break;
+            QThread::msleep(15);
+        }
+        qWarning() << "--ui-check: missing terminal marker" << marker
+                   << "after" << wait.elapsed() << "ms, closed:" << terminal->property("closed").toBool();
+        return false;
+    };
+#ifdef Q_OS_MACOS
+    if (!waitForTerminal(session::checkPrompt))
+        return 182;
+#endif
 #ifdef Q_OS_WIN
     issue("Write-Output ('TL-UI-' + '73429')", true, active);
 #else
     issue("echo TL-UI-''73429", true, active);
 #endif
-    while (wait.elapsed() < 6000 && !terminal->text().contains("TL-UI-73429")) {
-        QApplication::processEvents();
-        QThread::msleep(15);
-    }
-    if (!terminal->text().contains("TL-UI-73429"))
+    if (!waitForTerminal("TL-UI-73429"))
         return 12;
     auto release = [](QString prefix) {
         QString name = prefix + "99.0.0-" + nativeSuffix();
