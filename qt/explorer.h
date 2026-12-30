@@ -85,6 +85,8 @@ class FileRow : public QTreeWidgetItem {
     bool operator<(const QTreeWidgetItem &other) const override {
         auto a = data(0, Qt::UserRole).toJsonObject(), b = other.data(0, Qt::UserRole).toJsonObject();
         bool desc = treeWidget()->header()->sortIndicatorOrder() == Qt::DescendingOrder;
+        if (a["up"].toBool() != b["up"].toBool())
+            return a["up"].toBool() != desc;
         if (a["dir"].toBool() != b["dir"].toBool())
             return a["dir"].toBool() != desc;
         const int column = treeWidget()->sortColumn();
@@ -113,8 +115,13 @@ class FileDetailsDelegate : public QStyledItemDelegate {
 
 class FileList : public QTreeWidget {
     bool compact = false;
+    int lastPaneWidth = -1;
     void resizeEvent(QResizeEvent *event) override {
         QTreeWidget::resizeEvent(event);
+        // Reloading changes the viewport height and scrollbars, not the pane width.
+        if (lastPaneWidth == width())
+            return;
+        lastPaneWidth = width();
         if (compact != (viewport()->width() < 596)) {
             compact = !compact;
             setColumnWidth(1, compact ? 64 : 78);
@@ -135,10 +142,36 @@ class FileList : public QTreeWidget {
         if (accepts(e))
             e->acceptProposedAction();
     }
+    QPoint hover;
+    bool hovering = false;
+    QTreeWidgetItem *dropFolder(QPoint pos) const {
+        auto row = itemAt(pos);
+        return row && row->data(0, Qt::UserRole).toJsonObject()["dir"].toBool() ? row : nullptr;
+    }
+    void paintEvent(QPaintEvent *event) override {
+        QTreeWidget::paintEvent(event);
+        if (!hovering)
+            return;
+        auto folder = dropFolder(hover);
+        auto rect = folder ? visualItemRect(folder) : viewport()->rect();
+        rect.setLeft(0);
+        rect.setRight(viewport()->width() - 1);
+        QPainter painter(viewport());
+        painter.setPen(QPen(QColor("#88c7ff"), 2));
+        painter.setBrush(QColor(136, 199, 255, folder ? 55 : 18));
+        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 4, 4);
+    }
+    void dragLeaveEvent(QDragLeaveEvent *) override {
+        hovering = false;
+        viewport()->update();
+    }
     void dragMoveEvent(QDragMoveEvent *e) override {
         if (!accepts(e))
             return;
         auto pos = e->position().toPoint();
+        hover = pos;
+        hovering = true;
+        viewport()->update();
         if (pos.y() < 22)
             verticalScrollBar()->triggerAction(QAbstractSlider::SliderSingleStepSub);
         if (pos.y() > viewport()->height() - 22)
@@ -161,16 +194,14 @@ class FileList : public QTreeWidget {
         drag.exec(Qt::CopyAction);
     }
     void dropEvent(QDropEvent *e) override {
+        hovering = false;
+        viewport()->update();
         if (!accepts(e))
             return;
         auto data = QJsonDocument::fromJson(e->mimeData()->data(mime)).object();
         QString dest = directory;
-        auto target = itemAt(e->position().toPoint());
-        if (target) {
-            auto item = target->data(0, Qt::UserRole).toJsonObject();
-            if (item["dir"].toBool())
-                dest = str(item, "path");
-        }
+        if (auto target = dropFolder(e->position().toPoint()))
+            dest = str(target->data(0, Qt::UserRole).toJsonObject(), "path");
         copy(data["local"].toBool(), data["files"].toArray(), dest);
         e->acceptProposedAction();
     }
@@ -225,6 +256,8 @@ class Explorer : public QWidget {
                 auto item = list->topLevelItem(i);
                 const auto name = item->text(0);
                 const bool dir = item->data(0, Qt::UserRole).toJsonObject()["dir"].toBool();
+                if (item->data(0, Qt::UserRole).toJsonObject()["up"].toBool())
+                    continue;
                 bool show = (hidden->isChecked() || !name.startsWith('.')) &&
                             (kind->currentIndex() == 0 || kind->currentIndex() == (dir ? 2 : 1)) &&
                             name.contains(query, Qt::CaseInsensitive);
@@ -240,21 +273,97 @@ class Explorer : public QWidget {
     } panes[2];
     bool started = false;
     QString endpoint(Pane &p) { return p.list->local ? QString() : str(project, "id"); }
+    void editName(int i, int serial, QString folder, QString original = {}) {
+        auto &pane = panes[i];
+        if (serial != pane.serial || folder.isEmpty())
+            return;
+        const bool create = original.isEmpty();
+        const QString title = create ? "Создать папку" : "Переименовать";
+        auto id = endpoint(pane);
+        bool ok = false;
+        auto name = QInputDialog::getText(this, title, create ? "Имя новой папки" : "Новое имя",
+                                          QLineEdit::Normal, create ? QString("Новая папка") : original, &ok);
+        if (!ok || serial != pane.serial || (!create && name == original))
+            return;
+        service->call("files", {id, create ? "mkdir" : "rename", folder, original, name},
+                      [self = QPointer<Explorer>(this), id, folder, title](Obj, QString error) {
+            if (!self)
+                return;
+            if (!error.isEmpty()) {
+                QMessageBox::warning(self, title, error);
+                return;
+            }
+            for (int n = 0; n < 2; ++n) {
+                auto &p = self->panes[n];
+                if (self->endpoint(p) == id && p.list->directory == folder)
+                    self->load(n, folder);
+            }
+        });
+    }
     void context(int i, Obj item) {
         auto &p = panes[i];
         auto name = str(item, "name"), path = str(item, "path");
-        if (path.isEmpty())
+        if (path.isEmpty() || item["up"].toBool())
             return;
         auto serial = p.serial;
         QMenu menu(this);
         menu.setObjectName("fileMenu");
+        auto target = panes[1 - i].list;
+        if (!name.isEmpty() && target->isVisible()) {
+            auto direction = i ? QString(" влево") : QString(" вправо");
+            auto send = [=](bool move) {
+                auto source = panes[i].list;
+                if (serial != panes[i].serial || !target->isVisible() || target->directory.isEmpty())
+                    return;
+                service->call("transfer", {str(project, "id"), source->local, path,
+                    target->directory, name, target->local, item["dir"], move});
+            };
+            menu.addAction(icon("Copy"), "Копировать" + direction, [=] { send(false); })
+                ->setEnabled(!target->directory.isEmpty());
+            if (p.list->local && target->local)
+                menu.addAction(icon(i ? "ArrowLeft" : "ArrowRight"), "Переместить" + direction,
+                               [=] { send(true); })
+                    ->setEnabled(!target->directory.isEmpty());
+            menu.addSeparator();
+        }
         if (p.list->local && !item["dir"].toBool() && !name.isEmpty())
             openWith(menu, path);
-        if (item["dir"].toBool())
+        if (p.list->local && item["dir"].toBool()) {
+#if defined(Q_OS_MACOS)
+            const auto openFolder = QStringLiteral("Открыть в Finder");
+#elif defined(Q_OS_WIN)
+            const auto openFolder = QStringLiteral("Открыть в Проводнике");
+#else
+            const auto openFolder = QStringLiteral("Открыть в файловом менеджере");
+#endif
+            const auto folder = name.isEmpty() ? p.list->directory : path;
+            if (!folder.isEmpty()) {
+                menu.addAction(icon("Folder"), openFolder, [=] {
+                    if (serial != panes[i].serial || !panes[i].list->local)
+                        return;
+                    if (!QFileInfo(folder).isDir() ||
+                        !QDesktopServices::openUrl(QUrl::fromLocalFile(folder)))
+                        QMessageBox::warning(this, openFolder, "Не удалось открыть папку.");
+                });
+            }
+        }
+        if (item["dir"].toBool()) {
+            auto folder = name.isEmpty() ? p.list->directory : path;
+            if (!folder.isEmpty())
+                menu.addAction(icon("FolderPlus"), "Создать папку",
+                               [=] { editName(i, serial, folder); });
             menu.addAction(icon("Shell"), "Открыть путь в терминале", [=] {
                 if (serial == panes[i].serial)
                     openPath(path, panes[i].list->local);
             });
+        }
+        if (!name.isEmpty()) {
+            menu.addAction(icon("Copy"), "Копировать путь", [path] {
+                QApplication::clipboard()->setText(path);
+            });
+            menu.addAction(icon("Pencil"), "Переименовать",
+                           [=] { editName(i, serial, panes[i].list->directory, name); });
+        }
         if (!name.isEmpty())
             menu.addAction(icon("Trash2", "#ff99bd"), "Удалить", [=] {
                 auto &pane = panes[i];
@@ -370,8 +479,11 @@ class Explorer : public QWidget {
                 load(i, str(f, "path"));
         });
         connect(p.list, &QWidget::customContextMenuRequested, this, [this, i](QPoint pos) {
-            if (auto item = panes[i].list->itemAt(pos))
+            auto list = panes[i].list;
+            if (auto item = list->itemAt(pos))
                 context(i, item->data(0, Qt::UserRole).toJsonObject());
+            else
+                context(i, {{"path", list->directory}, {"dir", true}});
         });
         bool remoteProject = !str(project, "host").isEmpty();
         bool local = !remoteProject || saved["local"].toBool(i == int(project["remoteLeft"].toBool()));
@@ -473,6 +585,13 @@ class Explorer : public QWidget {
                           p.parent = str(result, "parent");
                           p.up->setEnabled(!p.parent.isEmpty() && p.parent != p.list->directory);
                           auto folder = icon("Folder", "#88c7ff");
+                          if (p.up->isEnabled()) {
+                              auto up = new FileRow(p.list, {{"name", "..."}, {"dir", true},
+                                  {"up", true}, {"path", p.parent}}, folder);
+                              up->setFlags(Qt::ItemIsEnabled | Qt::ItemIsDropEnabled);
+                              for (int col = 1; col < 5; ++col)
+                                  up->setText(col, "");
+                          }
                           for (auto value : result["items"].toArray()) {
                               auto f = value.toObject();
                               new FileRow(p.list, f, f["dir"].toBool() ? folder : fileSymbol(str(f, "name")));

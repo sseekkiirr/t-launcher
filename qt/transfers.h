@@ -2,6 +2,20 @@
 #include "file-bridge.h"
 #include <cmath>
 namespace ui {
+class JobNameDelegate : public QStyledItemDelegate {
+    QTreeWidget *tree;
+  public:
+    explicit JobNameDelegate(QTreeWidget *view) : QStyledItemDelegate(view), tree(view) {}
+    void paint(QPainter *painter, const QStyleOptionViewItem &option,
+               const QModelIndex &index) const override {
+        auto cell = option;
+        // Only expandable folders need the tree's disclosure gutter.
+        if (!index.parent().isValid() && !index.model()->hasChildren(index))
+            cell.rect.setLeft(tree->columnViewportPosition(0));
+        QStyledItemDelegate::paint(painter, cell, index);
+    }
+};
+
 class JobList : public QTreeWidget {
   public:
     std::function<void(QString, QString, QString)> reorder;
@@ -27,7 +41,6 @@ class TransferPage : public QWidget {
     QPushButton *global;
     QLabel *summary = label("", "muted");
     int conflicts = 0;
-    QComboBox *limit = new QComboBox;
     QHash<QString, Obj> jobs;
     QSet<QString> expanded;
     Obj queue;
@@ -149,13 +162,154 @@ class TransferPage : public QWidget {
         row->setSizeHint(4, wrap->sizeHint().expandedTo(QSize(120, 40)));
         list->setItemWidget(row, 4, wrap);
     }
+    QTabWidget *tabs = new QTabWidget;
+    QComboBox *projects = new QComboBox;
+    QTreeWidget *table = new QTreeWidget;
+    QLabel *historySummary = label("", "muted");
+    QTimer historyRefresh;
+
+    void filterHistory() {
+        for (int n = 0; n < table->topLevelItemCount(); ++n) {
+            auto item = table->topLevelItem(n);
+            item->setHidden(projects->currentIndex() > 0 &&
+                            item->data(0, Qt::UserRole) != projects->currentData());
+        }
+    }
+    void renderHistory(const Arr &entries) {
+        QSignalBlocker blocker(projects);
+        auto selected = projects->currentData();
+        auto scroll = table->verticalScrollBar()->value();
+        projects->clear();
+        projects->addItem("Все проекты");
+        table->clear();
+        for (auto it = entries.constEnd(); it != entries.constBegin();) {
+            auto f = (*--it).toObject();
+            if (f["phase"] == "cancelled")
+                continue;
+            auto id = str(f, "projectId");
+            if (projects->findData(id) < 0)
+                projects->addItem(str(f, "project"), id);
+            auto path = [&](QString key, QString local) {
+                return (f[local].toBool() ? QString() : QString("SSH · ")) + str(f, key);
+            };
+            auto date = QDateTime::fromMSecsSinceEpoch(f["time"].toInteger());
+            auto item = new QTreeWidgetItem(table, {date.toString("dd.MM.yyyy HH:mm"),
+                str(f, "project"), f["move"].toBool() ? "Перемещение" : "Копирование",
+                status(str(f, "phase")), path("source", "fromLocal"), path("destination", "toLocal")});
+            item->setData(0, Qt::UserRole, id);
+            item->setData(4, Qt::UserRole, str(f, "source"));
+            item->setData(5, Qt::UserRole, str(f, "destination"));
+            for (int col = 0; col < 6; ++col)
+                item->setToolTip(col, (col == 3 ? str(f, "reason") : item->text(col)).toHtmlEscaped());
+        }
+        projects->setCurrentIndex(qMax(0, projects->findData(selected)));
+        projects->setVisible(projects->count() > 2);
+        filterHistory();
+        table->verticalScrollBar()->setValue(scroll);
+        if (table->topLevelItemCount())
+            historySummary->setText(QString("Записей в истории: %1").arg(table->topLevelItemCount()));
+        else
+            historySummary->setText(historyDays() ? "Передач пока нет" :
+                "Хранение отключено в настройках приложения.");
+    }
+    void loadHistory() {
+        if (!isVisible() || tabs->currentIndex() != 1)
+            return;
+        service->call("history", {}, [self = QPointer<TransferPage>(this)](Obj data, QString error) {
+            if (!self)
+                return;
+            if (error.isEmpty())
+                self->renderHistory(data["entries"].toArray());
+            else {
+                self->historySummary->setText(error);
+            }
+        });
+    }
+    static QHBoxLayout *setupTab(QWidget *page, QLabel *caption, QTreeWidget *view) {
+        auto box = new QVBoxLayout(page);
+        box->setContentsMargins(8, 8, 8, 8);
+        box->setSpacing(8);
+        auto bar = new QWidget;
+        bar->setFixedHeight(qMax(34, page->fontMetrics().height() + 16));
+        auto tools = new QHBoxLayout(bar);
+        tools->setContentsMargins(4, 0, 4, 0); // Match QTreeWidget padding.
+        tools->setSpacing(8);
+        tools->addWidget(caption);
+        tools->addStretch();
+        box->addWidget(bar);
+        box->addWidget(view, 1);
+        return tools;
+    }
+    QWidget *historyPage() {
+        auto page = new QWidget;
+        auto tools = setupTab(page, historySummary, table);
+        projects->hide();
+        tools->addWidget(projects);
+        table->setObjectName("transferHistory");
+        table->setRootIsDecorated(false);
+        table->setHeaderLabels({"Дата", "Проект", "Операция", "Статус", "Источник", "Назначение"});
+        table->setColumnWidth(0, 148);
+        table->setColumnWidth(2, 135);
+        table->header()->setMinimumSectionSize(96);
+        table->header()->setStretchLastSection(false);
+        table->header()->setSectionResizeMode(4, QHeaderView::Stretch);
+        table->header()->setSectionResizeMode(5, QHeaderView::Stretch);
+        connect(projects, &QComboBox::currentIndexChanged, this, &TransferPage::filterHistory);
+        table->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(table, &QWidget::customContextMenuRequested, this, [this](QPoint pos) {
+            auto item = table->itemAt(pos);
+            if (!item)
+                return;
+            table->setCurrentItem(item);
+            auto source = item->data(4, Qt::UserRole).toString();
+            auto destination = item->data(5, Qt::UserRole).toString();
+            QMenu menu(this);
+            menu.setObjectName("fileMenu");
+            menu.addAction("Копировать путь к источнику", [source] {
+                QApplication::clipboard()->setText(source);
+            });
+            menu.addAction("Копировать путь назначения", [destination] {
+                QApplication::clipboard()->setText(destination);
+            });
+            menu.exec(table->viewport()->mapToGlobal(pos));
+        });
+        return page;
+    }
+  public:
+    void showPreferences() {
+        QDialog dialog(this);
+        dialog.setWindowTitle("Настройки очереди");
+        dialog.setMinimumWidth(420);
+        auto box = new QVBoxLayout(&dialog);
+        box->setSpacing(12);
+        auto form = new QFormLayout;
+        form->setSpacing(10);
+        box->addLayout(form);
+        QSpinBox limit, speed;
+        limit.setRange(1, 8);
+        limit.setValue(queue["limit"].toInt(2));
+        speed.setRange(0, 10000000);
+        speed.setSuffix(" КиБ/с");
+        speed.setSpecialValueText("Без ограничения");
+        speed.setValue(queue["speed"].toInt());
+        form->addRow("Одновременных передач", &limit);
+        form->addRow("Общая скорость", &speed);
+        QDialogButtonBox buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+        buttons.button(QDialogButtonBox::Save)->setText("Сохранить");
+        buttons.button(QDialogButtonBox::Cancel)->setText("Закрыть");
+        connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        box->addWidget(&buttons);
+        if (dialog.exec() == QDialog::Accepted)
+            service->call("configureQueue", {"preferences", speed.value(), limit.value()});
+    }
+  private:
     void redraw() {
         dirty = false;
         auto order = queue["order"].toVariant().toStringList();
         bool paused = queue["paused"].toBool();
         global->setText(paused ? "Продолжить очередь" : "Пауза очереди");
         global->setIcon(icon(paused ? "Play" : "Pause"));
-        limit->setCurrentIndex(queue["limit"].toInt(2) - 1);
         int running = 0, attention = conflicts, held = 0;
         for (const auto &entry : std::as_const(jobs)) {
             auto phase = str(entry, "phase");
@@ -186,6 +340,8 @@ class TransferPage : public QWidget {
                 continue;
             auto phase = str(entry, "phase");
             auto name = str(entry, "name");
+            if (entry["move"].toBool())
+                name = "Перемещение · " + name;
             auto file = str(entry, "file");
             double done = entry["done"].toDouble(), total = entry["total"].toDouble();
             QString amount = total ? size(done) + " / " + size(total) : "";
@@ -243,21 +399,23 @@ class TransferPage : public QWidget {
     std::function<void(int, int, int)> indicator;
     void showEvent(QShowEvent *event) override {
         QWidget::showEvent(event);
+        loadHistory();
         redraw();
     }
+    int historyDays() const { return queue["days"].toInt(30); }
     explicit TransferPage(FileBridge *bridge) : service(bridge) {
-        auto box = new QVBoxLayout(this);
-        box->setContentsMargins(10, 3, 10, 3);
-        box->setSpacing(0);
-        auto tools = row(box);
-        tools->addWidget(summary);
-        tools->addStretch();
-        tools->addWidget(label("Одновременно", "muted"));
-        for (int n = 1; n <= 8; n++)
-            limit->addItem(QString::number(n));
-        connect(limit, &QComboBox::activated, this,
-                [this](int i) { service->call("configureQueue", {"limit", i + 1}); });
-        tools->addWidget(limit);
+        auto layout = new QVBoxLayout(this);
+        layout->setContentsMargins(10, 3, 10, 3);
+        layout->addWidget(tabs);
+        tabs->setObjectName("transferTabs");
+        auto page = new QWidget;
+        tabs->addTab(page, "Очередь");
+        tabs->addTab(historyPage(), "История");
+        historyRefresh.setSingleShot(true);
+        historyRefresh.setInterval(150);
+        connect(&historyRefresh, &QTimer::timeout, this, &TransferPage::loadHistory);
+        connect(tabs, &QTabWidget::currentChanged, this, &TransferPage::loadHistory);
+        auto tools = setupTab(page, summary, list);
         global = button(
             "Pause", "Приостановить или продолжить очередь",
             [this] { service->call("configureQueue", {queue["paused"].toBool() ? "run" : "pause"}); },
@@ -269,6 +427,7 @@ class TransferPage : public QWidget {
         tools->addWidget(resume);
         resume->hide();
         list->setObjectName("transferList");
+        list->setItemDelegateForColumn(0, new JobNameDelegate(list));
         list->setHeaderLabels({"Файл", "Состояние", "Объём", "Скорость и время", "Управление"});
         list->header()->setStretchLastSection(false);
         list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -278,7 +437,6 @@ class TransferPage : public QWidget {
         list->setColumnWidth(4, 150);
         list->setDragDropMode(QAbstractItemView::InternalMove);
         list->header()->setMinimumSectionSize(100);
-        box->addWidget(list, 1);
         list->reorder = [this](QString job, QString from, QString to) {
             if (job.isEmpty())
                 service->call("configureQueue", {"move", from, to});
@@ -301,10 +459,15 @@ class TransferPage : public QWidget {
                 return;
             }
             if (event == "queue-state") {
+                if (queue["days"] != data["days"])
+                    historyRefresh.start();
                 queue = data;
                 return;
             }
             auto key = str(data, "job"), phase = str(data, "phase");
+            if ((phase == "complete" || phase == "failed" || phase == "interrupted") &&
+                !historyRefresh.isActive())
+                historyRefresh.start();
             auto &entry = jobs[key];
             for (auto it = data.begin(); it != data.end(); ++it)
                 entry[it.key()] = it.value();
@@ -332,6 +495,10 @@ class TransferPage : public QWidget {
                 refreshEstimates();
         });
         timer.start(220);
+        auto cleanup = new QTimer(this);
+        connect(cleanup, &QTimer::timeout, this, [this] { service->call("pruneHistory"); });
+        connect(cleanup, &QTimer::timeout, this, &TransferPage::loadHistory);
+        cleanup->start(60 * 60 * 1000);
         dirty = true;
     }
 };

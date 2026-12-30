@@ -44,6 +44,7 @@ struct Copy {
   J offsets;
   std::function<bool(QString, QString, Info)> ask;
   std::function<void(J)> report;
+  std::function<int(int)> allowance;
   std::function<void()> commit;
   QSet<QString> included;
   QString checkpoint(const QString &rel, const Info &info) const {
@@ -159,7 +160,7 @@ struct Copy {
         src.check();
         auto b = in.read(
             item.offset,
-            int(qMin<qint64>(8 * Sftp::block, item.info.size - item.offset)));
+            allowance(int(qMin<qint64>(8 * Sftp::block, item.info.size - item.offset))));
         out.write(item.offset, b);
         item.offset += b.size();
         done += b.size();

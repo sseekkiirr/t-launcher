@@ -134,6 +134,7 @@ class Preferences : public QDialog {
 
   public:
     Obj keys;
+    QSpinBox *historyDays = new QSpinBox;
     QString color, syntaxName, localCredentialId;
     Preferences(QWidget *owner, Obj db, Arr projects, std::function<void(QString, QString)> preview,
                 std::function<void(QWidget *)> about)
@@ -256,6 +257,24 @@ class Preferences : public QDialog {
         hint->setWordWrap(true);
         list->addWidget(hint);
 #endif
+        section("История передач");
+        list->addWidget(label("История передач для всех проектов", "heading"));
+        auto retention = row(list);
+        retention->setSpacing(10);
+        retention->addWidget(label("Срок хранения, дней"));
+        historyDays->setRange(0, 3650);
+        historyDays->setSpecialValueText("Не хранить");
+        retention->addWidget(historyDays, 1);
+        auto historyHint = label("", "muted");
+        historyHint->setWordWrap(true);
+        list->addWidget(historyHint);
+        auto updateHint = [historyHint](int days) {
+            historyHint->setText(days
+                ? "При сокращении срока старые записи будут удалены после сохранения."
+                : "После сохранения вся история передач будет удалена. Новые записи сохраняться не будут.");
+        };
+        connect(historyDays, &QSpinBox::valueChanged, this, updateHint);
+        updateHint(historyDays->value());
         auto shortcuts = section("Горячие клавиши");
         list->addWidget(label("Горячие клавиши", "heading"));
         list->addWidget(label("Нажмите на сочетание и введите новое. Esc отменяет ввод.", "muted"));

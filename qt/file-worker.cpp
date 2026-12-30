@@ -66,6 +66,7 @@ struct Job {
     msg["project"] = p["name"];
     msg["route"] = a == b ? a : a + " → " + b;
     msg["name"] = record["name"];
+    msg["move"] = record["move"];
     msg["source"] = record["source"];
     msg["destination"] = join(s(record, "folder"), s(record, "name"));
     msg["directory"] = record["directory"];
@@ -76,7 +77,36 @@ struct Job {
 };
 using Ptr = std::shared_ptr<Job>;
 class Queue {
-  QString dir, settings;
+  QString dir, settings, historyFile;
+  int speed = 0, days = 30;
+  QElapsedTimer refill;
+  double credit = 0;
+  A history;
+  void prune(bool changed = false) {
+    auto cutoff = QDateTime::currentMSecsSinceEpoch() - days * 86400000LL;
+    while (!history.isEmpty() && (!days || history.first().toObject()["time"].toInteger() <= cutoff)) {
+      history.removeFirst();
+      changed = true;
+    }
+    if (changed)
+      save(historyFile, {{"entries", history}});
+  }
+  void archive(Ptr j) {
+    if (!days || j->cancel)
+      return;
+    auto r = j->record;
+    auto p = r["endpoint"].toObject();
+    history.append(J{{"time", QDateTime::currentMSecsSinceEpoch()},
+                     {"projectId", p["id"]}, {"project", p["name"]},
+                     {"source", r["source"]}, {"destination", join(s(r,"folder"), s(r,"name"))},
+                     {"fromLocal", r["fromLocal"]}, {"toLocal", r["toLocal"]},
+                     {"move", r["move"]}, {"phase", j->phase == "interrupted" ? QString("failed") : j->phase}, {"reason", j->reason}});
+    try {
+      prune(true);
+    } catch (QString e) {
+      event("error", {{"title", "История передач"}, {"detail", e}});
+    }
+  }
   QMap<QString, J> projects;
   QMap<QString, Ptr> jobs;
   QStringList order;
@@ -113,10 +143,19 @@ class Queue {
   void restore() {
     if (QFile::exists(settings)) {
       auto q = read(settings);
+      speed = qBound(0, q["speed"].toInt(), 10000000);
+      days = qBound(0, q["days"].toInt(30), 3650);
       paused = q["paused"].toBool();
       limit = qBound(1, q["limit"].toInt(2), 8);
       order = q["order"].toVariant().toStringList();
       order.removeDuplicates();
+    }
+    try {
+      if (QFile::exists(historyFile))
+        history = read(historyFile)["entries"].toArray();
+      prune();
+    } catch (QString e) {
+      event("error", {{"title", "История передач"}, {"detail", e}});
     }
     for (auto n : QDir(dir).entryList({"*.json"}, QDir::Files)) {
       try {
@@ -167,6 +206,7 @@ class Queue {
         j->scan = false;
         j->reason = "Параметры подключения изменились";
         j->notify("interrupted");
+        archive(j);
         continue;
       }
       j->running = true;
@@ -183,7 +223,7 @@ class Queue {
       if (jobs.value(id)->running && !jobs.value(id)->scan)
         running.append(id);
     J state{{"paused", paused},
-            {"limit", limit},
+            {"limit", limit}, {"speed", speed}, {"days", days},
             {"order", A::fromStringList(order)}};
     save(settings, state);
     state["running"] = running;
@@ -247,6 +287,23 @@ class Queue {
         throw QString();
     };
     Copy copy;
+    copy.allowance = [this, j](int requested) {
+      Lock lock(mutex);
+      while (speed) {
+        if (j->stop)
+          throw QString();
+        double rate = speed * 1024.0;
+        credit = qMin(rate / 10, credit + rate * refill.nsecsElapsed() / 1e9);
+        refill.restart();
+        int chunk = qMin(requested, qMax(1, int(rate / 20)));
+        if (credit >= chunk) {
+          credit -= chunk;
+          return chunk;
+        }
+        answers.wait_for(lock, std::chrono::milliseconds(10));
+      }
+      return requested;
+    };
     copy.cache = cache;
     copy.offsets = r["offsets"].toObject();
     QString problem;
@@ -274,45 +331,59 @@ class Queue {
                       !b.startsWith(a + "/"),
                   "Пути пересекаются");
         }
-        Tree tree;
-        tree.scan(copy.src, copy.source);
-        A children = tree.children();
-        if (r["directory"].toBool()) {
-          Lock lock(mutex);
-          if (!j->record.value("children").isArray()) {
-            j->record["children"] = children;
-            persist(j);
-            j->notify(j->phase);
-          }
-          children = j->record["children"].toArray();
-        }
-        if (!scan) {
-          int policy = -1;
-          QElapsedTimer timer;
-          timer.start();
-          copy.ask = [&](QString dest, QString kind, Info old) {
-            return ask(j, dest, kind, old, policy);
-          };
-          copy.report = [&](J progress) {
-            Lock lock(mutex);
-            if (j->stop)
-              throw QString();
-            j->record["progress"] = progress;
-            j->notify("copying");
-            if (timer.elapsed() >= 1000) {
-              j->record["offsets"] = copy.offsets;
-              persist(j);
-              timer.restart();
-            }
-          };
-          copy.commit = [&] {
+        if (r["move"].toBool()) {
+          require(from && to && !scan, "Перемещение доступно только локально");
+          {
             Lock lock(mutex);
             if (j->stop)
               throw QString();
             j->committing = true;
             j->notify("committing");
-          };
-          copy.run(tree, children);
+          }
+          QFileInfo dest(target);
+          require(!dest.exists() && !dest.isSymLink(), "Уже существует " + target);
+          copy.src.rename(copy.source, target);
+        } else {
+          Tree tree;
+          tree.scan(copy.src, copy.source);
+          A children = tree.children();
+          if (r["directory"].toBool()) {
+            Lock lock(mutex);
+            if (!j->record.value("children").isArray()) {
+              j->record["children"] = children;
+              persist(j);
+              j->notify(j->phase);
+            }
+            children = j->record["children"].toArray();
+          }
+          if (!scan) {
+            int policy = -1;
+            QElapsedTimer timer;
+            timer.start();
+            copy.ask = [&](QString dest, QString kind, Info old) {
+              return ask(j, dest, kind, old, policy);
+            };
+            copy.report = [&](J progress) {
+              Lock lock(mutex);
+              if (j->stop)
+                throw QString();
+              j->record["progress"] = progress;
+              j->notify("copying");
+              if (timer.elapsed() >= 1000) {
+                j->record["offsets"] = copy.offsets;
+                persist(j);
+                timer.restart();
+              }
+            };
+            copy.commit = [&] {
+              Lock lock(mutex);
+              if (j->stop)
+                throw QString();
+              j->committing = true;
+              j->notify("committing");
+            };
+            copy.run(tree, children);
+          }
         }
       }
     } catch (QString e) {
@@ -322,7 +393,7 @@ class Queue {
     try {
       j->record["offsets"] = copy.offsets;
       if (j->cancel || (!problem.isEmpty() && j->committing)) {
-        if (j->record["started"].toBool()) {
+        if (!r["move"].toBool() && j->record["started"].toBool()) {
           bool permitted = to || valid(p);
           guard.unlock();
           try {
@@ -362,6 +433,7 @@ class Queue {
         j->notify(j->cancel           ? "cancelled"
                   : problem.isEmpty() ? "complete"
                                       : "failed");
+        archive(j);
         jobs.remove(j->id);
         order.removeAll(j->id);
         QFile::remove(file(j->id));
@@ -374,6 +446,8 @@ class Queue {
         j->notify(!j->reason.isEmpty() ? "interrupted"
                   : j->held()          ? "paused"
                                        : "queued");
+        if (!j->stop && !problem.isEmpty())
+          archive(j);
       }
       schedule();
     } catch (QString e) {
@@ -420,7 +494,9 @@ class Queue {
 
 public:
   Queue(QString root)
-      : dir(join(root, "transfers")), settings(join(root, "queue.json")) {
+      : dir(join(root, "transfers")), settings(join(root, "queue.json")),
+        historyFile(join(root, "transfer-history.json")) {
+    refill.start();
     require(QDir().mkpath(dir), "Не удалось создать каталог очереди");
     pool.setMaxThreadCount(16);
   }
@@ -469,7 +545,14 @@ public:
           Storage io{ssh.get(), [] {}};
           auto dir = io.real(a.at(2).toString());
           J result;
-          if (a.at(1) == "delete")
+          if (a.at(1) == "mkdir" || a.at(1) == "rename") {
+            auto path = join(dir, checked(a.at(4).toString()));
+            require(!io.stat(path), "Файл или папка с таким именем уже существует");
+            if (a.at(1) == "mkdir")
+              io.mkdir(path);
+            else
+              io.rename(join(dir, checked(a.at(3).toString())), path);
+          } else if (a.at(1) == "delete")
             io.remove(join(dir, checked(a.at(4).toString())));
           else {
             A items;
@@ -493,7 +576,18 @@ public:
       });
       return;
     }
+    if (method == "pruneHistory") {
+      prune();
+      return;
+    }
+    if (method == "history") {
+      prune();
+      send({{"id", id}, {"result", J{{"entries", history}}}});
+      return;
+    }
     if (method == "transfer") {
+      bool move = a.at(7).toBool();
+      require(!move || (a.at(1).toBool() && a.at(5).toBool()), "Только локальное перемещение");
       auto p = projects.value(key);
       require(!p.isEmpty(), "Проект закрыт");
       require((a.at(1).toBool() && a.at(5).toBool()) || !s(p, "host").isEmpty(),
@@ -506,9 +600,19 @@ public:
            {"folder", a.at(3)},
            {"name", checked(a.at(4).toString())},
            {"toLocal", a.at(5)},
-           {"directory", a.at(6)}},
+           {"move", move}, {"directory", !move && a.at(6).toBool()}},
           id);
     } else if (method == "configureQueue") {
+      if (key == "preferences") {
+        speed = qBound(0, a.at(1).toInt(), 10000000);
+        limit = qBound(1, a.at(2).toInt(limit), 8);
+        credit = 0;
+        refill.restart();
+      }
+      if (key == "historyDays") {
+        days = qBound(0, a.at(1).toInt(days), 3650);
+        prune();
+      }
       if (key == "limit")
         limit = qBound(1, a.at(1).toInt(), 8);
       if (key == "pause")

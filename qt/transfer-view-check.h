@@ -12,6 +12,9 @@ inline int ui::Workspace::checkTransferView() {
     showFiles(true);
     auto browser = explorers[active];
     auto split = browser->findChild<QSplitter *>();
+    auto queueSettings = contextBar->findChild<QPushButton *>("queueSettings");
+    if (!queueSettings || !queueSettings->isHidden() || dualButton->isHidden())
+        return 175;
     if (contextBar->isHidden() || dualButton->isChecked() || !split || browser->view()["two"].toBool() || !split->widget(1)->isHidden())
         return 101;
     dualButton->click();
@@ -61,7 +64,16 @@ inline int ui::Workspace::checkTransferView() {
         QApplication::processEvents();
         browser->grab().save(capture + ".single.png");
         toggle->click();
+        QApplication::processEvents();
     }
+    files->setColumnWidth(0, 237);
+    files->setColumnWidth(2, 109);
+    browser->refresh();
+    if (!wait([&] { return !files->findItems("sample.txt", Qt::MatchExactly).isEmpty(); }))
+        return 180;
+    QApplication::processEvents();
+    if (files->columnWidth(0) != 237 || files->columnWidth(2) != 109)
+        return 181;
     files->clear();
     auto add = [&](QString name, int size, int time) {
         return new FileRow(files, Obj{{"name", name}, {"dir", false}, {"size", size},
@@ -112,8 +124,24 @@ inline int ui::Workspace::checkTransferView() {
     if (!shot.isEmpty())
         grab().save(shot + ".sorting.png");
     queueButton->click();
+    if (!queueSettings->isVisible() || !dualButton->isHidden())
+        return 176;
     if (!list->isVisible() || browser->isVisible() || filesButton->isChecked())
         return 132;
+    auto transferTabs = transfers->findChild<QTabWidget *>("transferTabs");
+    auto history = transfers->findChild<QTreeWidget *>("transferHistory");
+    if (!transferTabs || !history || transferTabs->count() != 2 || history->isVisible())
+        return 177;
+    auto headerOrigin = [transferTabs](QTreeWidget *view) {
+        return view->header()->mapTo(transferTabs, QPoint());
+    };
+    auto queueOrigin = headerOrigin(list);
+    transferTabs->setCurrentIndex(1);
+    if (!history->isVisible() || list->isVisible())
+        return 178;
+    if (headerOrigin(history) != queueOrigin)
+        return 179;
+    transferTabs->setCurrentIndex(0);
     if (!wait([&] { return text().startsWith("0 Б/с"); }))
         return 104;
     if (!shot.isEmpty())

@@ -79,6 +79,10 @@ class Test:
         try:
             send('projects', dict(id='p', name='local test', host='runner@127.0.0.1',
                                   port=str(port), key=str(root/'identity')))
+            await call('files', 'p', 'mkdir', '/', '', 'new folder')
+            await call('files', 'p', 'rename', '/', 'new folder', 'renamed')
+            assert (await call('files', 'p', 'list', '/renamed'))['items'] == []
+            await call('files', 'p', 'delete', '/', '', 'renamed')
             folder = root/'test folder'
             folder.mkdir()
             (folder/'empty').mkdir()

@@ -281,12 +281,15 @@ inline int ui::Workspace::check() {
                 if (pane->directory.endsWith("/right"))
                     right = pane;
             }
-            return left && right && left->topLevelItemCount() == 1;
+            return left && right && left->findItems("nested", Qt::MatchExactly).size() == 1 &&
+                   left->topLevelItem(0)->data(0, Qt::UserRole).toJsonObject()["up"].toBool();
         }))
         return 16;
-    right->copy(true, {left->topLevelItem(0)->data(0, Qt::UserRole).toJsonObject()}, right->directory);
+    auto nested = left->findItems("nested", Qt::MatchExactly).first();
+    right->copy(true, {nested->data(0, Qt::UserRole).toJsonObject()}, right->directory);
     if (!until([&] {
-            return right->topLevelItemCount() == 1 && QFile::exists(root + "/right/nested/sample.txt");
+            return right->findItems("nested", Qt::MatchExactly).size() == 1 &&
+                   QFile::exists(root + "/right/nested/sample.txt");
         }))
         return 17;
     if (!shot.isEmpty())

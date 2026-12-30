@@ -157,7 +157,11 @@ class Workspace : public QWidget {
         Preferences dialog(
             this, db, orderedProjects(), [this](QString a, QString t) { apply(a, t); },
             [this](QWidget *w) { about(w); });
+        const int days = transfers->historyDays();
+        dialog.historyDays->setValue(days);
         if (dialog.exec()) {
+            if (dialog.historyDays->value() != days)
+                service->call("configureQueue", {"historyDays", dialog.historyDays->value()});
             db["accent"] = dialog.color;
             db["commandSyntaxTheme"] = dialog.syntaxName;
             db["shortcuts"] = dialog.keys;
@@ -1576,14 +1580,21 @@ class Workspace : public QWidget {
         dualButton->setObjectName("dualPane");
         dualButton->setCheckable(true);
         context->addWidget(dualButton);
+        auto queueSettings = button("EllipsisVertical", "Настройки очереди передач",
+                                    [this] { transfers->showPreferences(); });
+        queueSettings->setObjectName("queueSettings");
+        context->addWidget(queueSettings);
         context->addWidget(endDivider);
         header->addWidget(contextBar);
         contextBar->hide();
         heading->installEventFilter(this);
         address->installEventFilter(this);
-        connect(pages, &QStackedWidget::currentChanged, this, [this] {
+        connect(pages, &QStackedWidget::currentChanged, this, [this, queueSettings] {
             auto explorer = dynamic_cast<Explorer *>(pages->currentWidget());
-            contextBar->setVisible(explorer != nullptr);
+            bool queueOpen = transfers && pages->currentWidget() == transfers;
+            dualButton->setVisible(explorer != nullptr);
+            queueSettings->setVisible(queueOpen);
+            contextBar->setVisible(explorer || queueOpen);
             if (explorer)
                 dualButton->setChecked(explorer->dualPane());
         });
